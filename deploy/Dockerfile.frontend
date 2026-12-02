@@ -1,0 +1,37 @@
+# =============================================================================
+# dockops 前端镜像（源码模式）：Vue 3 + Vite
+# 构建上下文：仓库根目录
+# 适用场景：需要将前端与后端分离部署（独立 nginx 托管，不嵌入后端二进制）
+# 构建示例（推荐经 deploy/build.sh | build.ps1）：
+#   docker build -f deploy/Dockerfile.frontend -t dockops-frontend:v2026092719 .
+# =============================================================================
+
+# ---------- 构建阶段 ----------
+FROM node:22-alpine AS builder
+
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+WORKDIR /build
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --registry=${NPM_REGISTRY} --prefer-offline
+
+COPY frontend/ ./
+RUN npm run build
+
+# ---------- 运行阶段 ----------
+FROM nginx:1.31.2-alpine
+
+RUN apk add --no-cache tzdata
+
+# 前端静态资源
+COPY --from=builder /build/dist /usr/share/nginx/html
+
+# 后端地址默认指向同网络下的 dockops-server，可用运行时 -e BACKEND_URL=... 覆盖
+ENV BACKEND_URL=http://dockops-server:8080
+
+EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || exit 1

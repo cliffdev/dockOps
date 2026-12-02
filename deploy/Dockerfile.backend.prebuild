@@ -1,0 +1,23 @@
+# =============================================================================
+# dockops 后端镜像（本地预构建产物版）：跳过镜像内 npm/golang 编译，
+# 直接复制本地交叉编译的 dockops 二进制（已内嵌前端 dist）
+# 适用场景：本地已具备 Node + Go 环境，追求打包速度
+# 前置：仓库根 bin/dockops 已存在（由 deploy/build.sh --local 自动编译）
+# =============================================================================
+FROM alpine:3.24
+
+RUN apk add --no-cache ca-certificates tzdata && \
+    adduser -D -u 10001 app
+
+WORKDIR /app
+
+COPY bin/dockops ./dockops
+
+USER app
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:8080/health || exit 1
+
+ENTRYPOINT ["./dockops"]

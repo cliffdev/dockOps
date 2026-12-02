@@ -1,0 +1,4 @@
+-- 历史副本占位（L4，2026-12-01）
+--
+-- 种子数据的唯一权威入口是 internal/db/migrations/002_seed.sql。
+-- 本文件不再包含任何 INSERT/DDL，请勿在此添加 SQL。

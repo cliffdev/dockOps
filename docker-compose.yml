@@ -1,0 +1,46 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: dockops
+      POSTGRES_PASSWORD: dockops
+      POSTGRES_DB: dockops
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dockops"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DOCKOPS_HTTP_ADDR: ":8080"
+      DOCKOPS_DB_DSN: "postgres://dockops:dockops@postgres:5432/dockops?sslmode=disable"
+      DOCKOPS_MASTER_KEY: "${DOCKOPS_MASTER_KEY}"
+      DOCKOPS_JWT_ACCESS_TTL: "15m"
+      DOCKOPS_JWT_REFRESH_TTL: "168h"
+      DOCKOPS_CONFIRM_TTL: "5m"
+      # 节点接入命令展示的 agent 镜像（Agent 容器方式接入）
+      DOCKOPS_AGENT_IMAGE: "ghcr.io/dockops/dockops-agent:latest"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  pgdata:

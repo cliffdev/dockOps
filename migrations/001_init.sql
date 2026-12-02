@@ -1,0 +1,11 @@
+-- 历史副本占位（L4，2026-12-01）
+--
+-- 本文件不包含任何 DDL：数据库结构的唯一权威入口是
+--   internal/db/migrations/
+-- 由服务启动时（db.Pool.Migrate）按版本号自动执行，迁移记录见
+-- schema_migrations 表。
+--
+-- 保留占位而不是直接删除，是为了避免有人误以为根目录还有第二套可执行迁移；
+-- 历史内容可通过 git 历史查看（git log -- migrations/001_init.sql）。
+--
+-- 请勿在此文件添加 SQL。

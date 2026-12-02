@@ -1,0 +1,17 @@
+# =============================================================================
+# dockops 前端镜像（本地预构建产物版）：跳过镜像内 npm 构建，直接复制本地 dist
+# 适用场景：本地已构建好前端 dist，追求打包速度
+# 前置：frontend/dist 已存在（由 deploy/build.sh --local 自动构建）
+# =============================================================================
+FROM nginx:1.31.2-alpine
+
+RUN apk add --no-cache tzdata
+
+COPY frontend/dist /usr/share/nginx/html
+
+ENV BACKEND_URL=http://dockops-server:8080
+
+EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || exit 1

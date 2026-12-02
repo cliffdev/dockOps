@@ -1,0 +1,2442 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DockOps · 容器管理平台</title>
+<style>
+/* ============================== Design Tokens ============================== */
+:root{
+  --primary:#1677ff; --primary-hover:#4096ff; --primary-active:#0958d9;
+  --primary-bg:rgba(22,119,255,.08); --primary-bg2:rgba(22,119,255,.14);
+  --cyan:#13c2c2; --orange:#fa8c16;
+  --success:#52c41a; --error:#ff4d4f; --warning:#faad14; --purple:#722ed1;
+  --success-bg:rgba(82,196,26,.1); --error-bg:rgba(255,77,79,.1); --warning-bg:rgba(250,173,20,.12); --info-bg:rgba(22,119,255,.1);
+  --layout-bg:#f0f2f5; --card-bg:#ffffff; --card-border:#f0f0f0;
+  --hover-bg:rgba(0,0,0,.03); --table-head-bg:#fafafa; --table-row-hover:rgba(22,119,255,.04);
+  --text:rgba(0,0,0,.88); --text-2:rgba(0,0,0,.60); --text-3:rgba(0,0,0,.42);
+  --input-border:#d9d9d9; --input-bg:#ffffff; --input-focus-shadow:0 0 0 2px rgba(22,119,255,.1);
+  --btn-default-bg:#ffffff; --btn-default-border:#d9d9d9; --btn-default-hover:#ffffff; --btn-default-hover-b:#4096ff; --btn-default-hover-c:#4096ff;
+  --sidebar-bg:#001529; --sidebar-bg2:#04182f; --sidebar-item-hover:rgba(255,255,255,.06);
+  --sidebar-text:rgba(255,255,255,.62); --sidebar-text-active:#ffffff;
+  --topbar-bg:#ffffff; --topbar-border:#f0f0f0;
+  --mask:rgba(0,0,0,.45); --shadow-1:0 1px 2px rgba(0,0,0,.03),0 2px 6px rgba(0,0,0,.03);
+  --shadow-2:0 6px 16px rgba(0,0,0,.08),0 3px 6px rgba(0,0,0,.05),0 9px 28px rgba(0,0,0,.05);
+  --shadow-3:0 12px 32px 4px rgba(0,0,0,.16),0 8px 20px rgba(0,0,0,.06);
+  --chart-grid:#eef0f3; --chart-axis:rgba(0,0,0,.35);
+  --term-bg:#0d1117; --term-text:#c9d1d9;
+  --skel1:#f2f3f5; --skel2:#fafafa;
+  --radius:8px; --radius-sm:6px;
+  --focus-ring:0 0 0 2px rgba(22,119,255,.2);
+}
+[data-theme="dark"]{
+  --layout-bg:#0d1117; --card-bg:#151b23; --card-border:#2a3340;
+  --hover-bg:rgba(139,148,158,.08); --table-head-bg:#101823; --table-row-hover:rgba(22,119,255,.08);
+  --text:#e6edf3; --text-2:#919ba7; --text-3:#6a7581;
+  --input-border:#3a4450; --input-bg:#0d1117;
+  --btn-default-bg:#151b23; --btn-default-border:#3a4450; --btn-default-hover:#1c2632; --btn-default-hover-b:#4a5a6e; --btn-default-hover-c:#e6edf3;
+  --sidebar-bg:#0a0f16; --sidebar-bg2:#0d1620;
+  --topbar-bg:#151b23; --topbar-border:#242c37;
+  --mask:rgba(1,4,9,.6);
+  --chart-grid:#2d3946; --chart-axis:rgba(230,237,243,.35);
+  --skel1:#1c232c; --skel2:#242c37;
+  --primary-bg:rgba(22,119,255,.14);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{font-size:14px}
+body{font-family:'Inter',-apple-system,'Segoe UI',system-ui,'PingFang SC','Microsoft YaHei',sans-serif;background:var(--layout-bg);color:var(--text);-webkit-font-smoothing:antialiased;font-feature-settings:'tnum';overflow:hidden;height:100vh}
+.mono{font-family:'JetBrains Mono','Cascadia Code',Consolas,'Courier New',monospace;font-feature-settings:normal}
+svg{display:block}
+a{color:var(--primary);text-decoration:none}
+::selection{background:rgba(22,119,255,.2)}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:rgba(144,147,153,.3);border-radius:4px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:rgba(144,147,153,.5);border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+:focus-visible{outline:2px solid #4096ff;outline-offset:1px}
+
+/* ============================== App Layout ============================== */
+.app{display:flex;height:100vh;width:100%;overflow:hidden}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.content{flex:1;overflow-y:auto;padding:18px 24px 28px;scroll-behavior:smooth}
+.content::-webkit-scrollbar-track{background:transparent}
+
+/* ============================== Sidebar ============================== */
+.sidebar{width:232px;background:var(--sidebar-bg);display:flex;flex-direction:column;flex-shrink:0;transition:width .25s cubic-bezier(.4,0,.2,1);position:relative;z-index:20;border-right:1px solid rgba(255,255,255,.04)}
+.app.folded .sidebar{width:64px}
+.side-menu{flex:1;overflow-y:auto;padding:10px 12px 20px}
+.side-menu::-webkit-scrollbar{width:4px}
+.side-menu::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15)}
+.menu-group{margin-top:14px}
+.menu-group-title{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.32);padding:0 10px 6px;font-weight:600;white-space:nowrap;overflow:hidden}
+.menu-group:first-child{margin-top:2px}
+.mi{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:6px;color:var(--sidebar-text);cursor:pointer;transition:background .18s,color .18s;position:relative;margin-bottom:2px;font-size:13.5px;white-space:nowrap}
+.mi:hover{background:var(--sidebar-item-hover);color:#fff}
+.mi.active{background:linear-gradient(90deg,rgba(22,119,255,.9),rgba(22,119,255,.72));color:var(--sidebar-text-active);box-shadow:0 2px 8px rgba(22,119,255,.35)}
+.mi.active::before{content:'';position:absolute;left:-12px;top:6px;bottom:6px;width:3px;border-radius:0 3px 3px 0;background:#4096ff}
+.mi .mi-ic{width:20px;height:20px;flex-shrink:0;display:flex;align-items:center;justify-content:center;opacity:.92}
+.mi .mi-ic svg{width:17px;height:17px}
+.mi .mi-label{flex:1;overflow:hidden;text-overflow:ellipsis}
+.mi .mi-badge{background:var(--error);color:#fff;font-size:10.5px;padding:0 5px;border-radius:8px;line-height:15px;font-weight:600}
+.app.folded .mi{justify-content:center;padding:9px 0}
+.app.folded .mi .mi-label,.app.folded .mi .mi-badge{display:none}
+.app.folded .menu-group-title{text-align:center;font-size:0}
+.app.folded .menu-group-title::after{content:'·';font-size:12px}
+.mi .mi-tip{display:none;position:fixed;left:70px;background:#333;color:#fff;padding:4px 10px;border-radius:4px;font-size:12px;z-index:2000;box-shadow:var(--shadow-2);white-space:nowrap}
+.app.folded .mi:hover .mi-tip{display:block}
+.side-footer{padding:10px 16px;color:rgba(255,255,255,.25);font-size:11px;border-top:1px solid rgba(255,255,255,.06);white-space:nowrap;overflow:hidden}
+.app.folded .side-footer{text-align:center;padding:10px 0;font-size:0}
+.app.folded .side-footer::after{content:'v2.4';font-size:10px;color:rgba(255,255,255,.35)}
+
+/* ============================== Topbar ============================== */
+.topbar{height:56px;min-height:56px;background:var(--topbar-bg);border-bottom:1px solid var(--topbar-border);display:flex;align-items:center;padding:0 20px;gap:8px;z-index:15;position:relative}
+.tb-fold{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:6px;cursor:pointer;color:var(--text-2);transition:.15s}
+.tb-fold:hover{background:var(--hover-bg);color:var(--text)}
+.tb-logo{display:flex;align-items:center;gap:10px;padding:0 8px 0 2px;cursor:default}
+.tb-logo .logo-mark{width:30px;height:30px;border-radius:7px;background:linear-gradient(135deg,#1677ff,#13c2c2);display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(22,119,255,.35)}
+.tb-logo .logo-mark svg{width:18px;height:18px}
+.tb-logo .logo-name{font-size:16px;font-weight:700;letter-spacing:.02em}
+.tb-logo .logo-name b{color:var(--primary)}
+.tb-logo .ver{font-size:11px;color:var(--text-3);background:var(--hover-bg);padding:1px 7px;border-radius:10px;margin-left:2px;font-weight:500}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:4px}
+.tb-btn{position:relative;width:36px;height:36px;border-radius:7px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--text-2);transition:.15s}
+.tb-btn:hover{background:var(--hover-bg);color:var(--text)}
+.tb-btn .dot{position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--error);border:1.5px solid var(--topbar-bg)}
+.tb-search{display:flex;align-items:center;background:var(--hover-bg);border:1px solid transparent;border-radius:7px;height:34px;padding:0 10px;gap:8px;cursor:pointer;color:var(--text-3);width:200px;transition:.2s}
+.tb-search:hover{border-color:var(--input-border)}
+.tb-search .ph{font-size:13px;flex:1}
+.tb-search kbd{font-family:inherit;font-size:10.5px;background:var(--card-bg);border:1px solid var(--card-border);border-radius:4px;padding:1px 5px;color:var(--text-3);box-shadow:0 1px 0 var(--card-border)}
+.tb-user{display:flex;align-items:center;gap:9px;padding:4px 8px;border-radius:7px;cursor:pointer;transition:.15s}
+.tb-user:hover{background:var(--hover-bg)}
+.avatar{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#1677ff,#722ed1);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
+.tb-user .un{font-size:13px;font-weight:500;line-height:1.1}
+.tb-user .ur{font-size:11px;color:var(--text-3)}
+.tb-user .chev{color:var(--text-3)}
+
+/* ============================== Breadcrumb / Page header ============================== */
+.crumbs{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-3);margin-bottom:4px}
+.crumbs .c-link{color:var(--text-3);cursor:pointer}
+.crumbs .c-link:hover{color:var(--primary)}
+.crumbs svg{width:11px;height:11px}
+.crumbs .cur{color:var(--text-2)}
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;margin:6px 0 16px;gap:16px;flex-wrap:wrap}
+.page-title{font-size:20px;font-weight:700;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+.page-sub{font-size:12.5px;color:var(--text-3);margin-top:4px}
+.page-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+/* ============================== Card ============================== */
+.card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--radius);box-shadow:var(--shadow-1);transition:box-shadow .2s,transform .2s,border-color .2s}
+.card-pad{padding:16px 20px}
+.card-head{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--card-border);gap:10px;flex-wrap:wrap}
+.card-head .ct{font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card-head .ct .sub{font-size:12px;color:var(--text-3);font-weight:400}
+.card-body{padding:16px 20px}
+.stat-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--radius);padding:16px 18px 14px;display:flex;flex-direction:column;gap:8px;position:relative;overflow:hidden;cursor:default;transition:transform .22s cubic-bezier(.34,1.4,.64,1),box-shadow .22s,border-color .22s;box-shadow:var(--shadow-1)}
+.stat-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--sc,#1677ff);opacity:.9}
+.stat-card:hover{transform:translateY(-3px);box-shadow:var(--shadow-2);border-color:var(--primary-hover)}
+.stat-top{display:flex;align-items:center;gap:10px}
+.stat-ic{width:38px;height:38px;border-radius:9px;background:color-mix(in srgb,var(--sc,#1677ff) 13%,transparent);color:var(--sc,#1677ff);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.stat-ic svg{width:20px;height:20px}
+.stat-label{font-size:12.5px;color:var(--text-2);margin-bottom:2px}
+.stat-value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.05}
+.stat-value .unit{font-size:12px;font-weight:500;color:var(--text-3);margin-left:3px}
+.stat-trend{font-size:11.5px;font-weight:500;display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:8px;width:fit-content}
+.stat-trend.up{color:var(--success);background:var(--success-bg)}
+.stat-trend.down{color:var(--error);background:var(--error-bg)}
+.stat-trend.flat{color:var(--text-3);background:var(--hover-bg)}
+.stat-spark{position:absolute;right:16px;bottom:12px;opacity:.9}
+.stat-bottom{display:flex;justify-content:space-between;align-items:flex-end;margin-top:auto}
+
+/* ============================== Buttons ============================== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 15px;border-radius:var(--radius-sm);font-size:13.5px;font-weight:500;border:1px solid transparent;cursor:pointer;transition:background .15s,color .15s,border-color .15s,box-shadow .15s;user-select:none;white-space:nowrap;font-family:inherit;background:transparent;color:var(--text)}
+.btn svg{width:15px;height:15px;flex-shrink:0}
+.btn:hover{opacity:1}
+.btn-primary{background:var(--primary);color:#fff}
+.btn-primary:hover{background:var(--primary-hover);box-shadow:0 2px 6px rgba(22,119,255,.3)}
+.btn-primary:active{background:var(--primary-active)}
+.btn-default{background:var(--btn-default-bg);border-color:var(--btn-default-border)}
+.btn-default:hover{border-color:var(--btn-default-hover-b);color:var(--btn-default-hover-c);background:var(--btn-default-hover)}
+.btn-default:active{background:var(--hover-bg)}
+.btn-danger{background:#fff;border-color:rgba(255,77,79,.5);color:var(--error)}
+.btn-danger:hover{background:var(--error);border-color:var(--error);color:#fff}
+.btn-danger:active{background:#d9363e}
+.btn-danger-solid{background:var(--error);color:#fff}
+.btn-danger-solid:hover{background:#ff7875;box-shadow:0 2px 6px rgba(255,77,79,.35)}
+.btn-link{color:var(--primary);padding:0 6px;height:auto}
+.btn-link:hover{background:var(--primary-bg)}
+.btn-sm{height:26px;padding:0 10px;font-size:12.5px;border-radius:5px}
+.btn-sm svg{width:13px;height:13px}
+.btn-lg{height:38px;padding:0 20px;font-size:14px}
+.btn:disabled,.btn.disabled{opacity:.45;cursor:not-allowed;pointer-events:none;box-shadow:none}
+.btn.loading{pointer-events:none;opacity:.85}
+.spin{width:13px;height:13px;border:1.6px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;flex-shrink:0}
+.btn-default.loading .spin,.btn-danger.loading .spin{border-color:color-mix(in srgb,currentColor 30%,transparent);border-top-color:currentColor}
+@keyframes spin{to{transform:rotate(360deg)}}
+.icon-btn{width:28px;height:28px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:var(--text-2);transition:.15s;position:relative;flex-shrink:0;border:none;background:transparent}
+.icon-btn svg{width:15px;height:15px}
+.icon-btn:hover{background:var(--primary-bg);color:var(--primary)}
+.icon-btn.danger:hover{background:var(--error-bg);color:var(--error)}
+.icon-btn.success:hover{background:var(--success-bg);color:var(--success)}
+.icon-btn.warn:hover{background:var(--warning-bg);color:var(--warning)}
+
+/* ============================== Inputs / Form ============================== */
+.input,.textarea,.ipt{height:32px;border:1px solid var(--input-border);border-radius:var(--radius-sm);padding:0 11px;font-size:13.5px;background:var(--input-bg);color:var(--text);outline:none;transition:border-color .15s,box-shadow .15s;font-family:inherit;width:100%;min-width:0}
+.textarea{height:auto;padding:8px 11px;min-height:72px;resize:vertical;line-height:1.6}
+.input::placeholder,.textarea::placeholder,.ipt::placeholder{color:var(--text-3)}
+.input:hover,.textarea:hover,.ipt:hover{border-color:var(--primary-hover)}
+.input:focus,.textarea:focus,.ipt:focus{border-color:var(--primary);box-shadow:var(--input-focus-shadow)}
+.input.err,.ipt.err{border-color:var(--error);box-shadow:0 0 0 2px rgba(255,77,79,.1)}
+.input-s{width:180px}
+.search-ic-wrap{position:relative}
+.search-ic-wrap .input{padding-left:30px}
+.search-ic-wrap svg{position:absolute;left:9px;top:50%;transform:translateY(-50%);width:14px;height:14px;color:var(--text-3);pointer-events:none}
+.form-item{margin-bottom:18px}
+.form-item.req .f-label::before{content:'*';color:var(--error);margin-right:4px;font-size:12px}
+.f-label{display:block;font-size:13px;color:var(--text-2);margin-bottom:7px;font-weight:500}
+.f-help{font-size:11.5px;color:var(--text-3);margin-top:5px}
+.f-err{font-size:11.5px;color:var(--error);margin-top:5px;display:none;align-items:center;gap:4px}
+.f-err.show{display:flex}
+.f-err svg{width:11px;height:11px}
+.form-sec-title{font-size:13px;font-weight:600;color:var(--text);margin:4px 0 14px;display:flex;align-items:center;gap:8px}
+.form-sec-title::before{content:'';width:3px;height:14px;border-radius:2px;background:var(--primary)}
+.row-flex{display:flex;gap:12px}
+.row-flex>*{flex:1;min-width:0}
+
+/* custom select */
+.select{position:relative;display:inline-flex;width:100%}
+.sel-trigger{height:32px;border:1px solid var(--input-border);border-radius:var(--radius-sm);padding:0 9px 0 11px;font-size:13.5px;background:var(--input-bg);color:var(--text);display:flex;align-items:center;gap:8px;cursor:pointer;transition:.15s;width:100%;user-select:none;min-width:0}
+.sel-trigger:hover{border-color:var(--primary-hover)}
+.sel-trigger.open{border-color:var(--primary);box-shadow:var(--input-focus-shadow)}
+.sel-trigger .sv{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.sel-trigger .sv.ph{color:var(--text-3)}
+.sel-trigger .chev{width:12px;height:12px;color:var(--text-3);transition:transform .2s;flex-shrink:0}
+.sel-trigger.open .chev{transform:rotate(180deg)}
+.sel-trigger.err{border-color:var(--error)}
+.sel-panel{position:absolute;top:calc(100% + 4px);left:0;right:0;min-width:100%;background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--radius-sm);box-shadow:var(--shadow-2);z-index:1100;padding:4px;max-height:260px;overflow-y:auto;display:none;animation:dropIn .16s ease}
+.sel-panel.open{display:block}
+.sel-opt{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:5px;font-size:13px;cursor:pointer;color:var(--text-2);transition:.12s}
+.sel-opt:hover{background:var(--primary-bg);color:var(--text)}
+.sel-opt.sel{color:var(--primary);font-weight:600;background:var(--primary-bg)}
+.sel-opt .ck{margin-left:auto;width:13px;height:13px;flex-shrink:0}
+.sel-opt+.sel-opt{margin-top:1px}
+@keyframes dropIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.filter-bar{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--radius);padding:14px 18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;box-shadow:var(--shadow-1);margin-bottom:16px;position:relative;z-index:50}
+.filter-item{display:flex;align-items:center;gap:8px}
+.filter-item .fl{font-size:13px;color:var(--text-2);white-space:nowrap}
+.filter-item .select{width:150px}
+.filter-spacer{flex:1}
+
+/* switch */
+.switch{width:38px;height:21px;border-radius:11px;background:rgba(0,0,0,.25);position:relative;cursor:pointer;transition:background .2s;flex-shrink:0;display:inline-block}
+.switch .knob{position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .2s cubic-bezier(.4,0,.2,1)}
+.switch.on{background:var(--primary)}
+.switch.on .knob{left:19px}
+.switch.sm{width:30px;height:17px}
+.switch.sm .knob{width:13px;height:13px;top:2px;left:2px}
+.switch.sm.on .knob{left:15px}
+.switch-row{display:flex;align-items:center;gap:9px}
+
+/* checkbox */
+.cbx{width:15px;height:15px;border:1.5px solid var(--input-border);border-radius:4px;cursor:pointer;flex-shrink:0;position:relative;transition:.15s;background:var(--input-bg);display:inline-block}
+.cbx:hover{border-color:var(--primary-hover)}
+.cbx.on{background:var(--primary);border-color:var(--primary)}
+.cbx.on::after{content:'';position:absolute;left:4.4px;top:1.3px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.cbx.ind{background:var(--primary);border-color:var(--primary)}
+.cbx.ind::after{content:'';position:absolute;left:3px;top:5.6px;width:7px;height:1.6px;background:#fff}
+
+/* radio segment */
+.seg{display:inline-flex;background:var(--hover-bg);border-radius:7px;padding:2.5px;gap:1px}
+.seg .si{padding:4px 13px;font-size:12.5px;color:var(--text-2);border-radius:5px;cursor:pointer;transition:.18s;font-weight:500;white-space:nowrap}
+.seg .si:hover{color:var(--text)}
+.seg .si.on{background:var(--card-bg);color:var(--primary);box-shadow:var(--shadow-1);font-weight:600}
+
+/* ============================== Tags / Badges / Dots ============================== */
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:2px 9px;border-radius:5px;background:var(--hover-bg);color:var(--text-2);white-space:nowrap;font-weight:500}
+.tag.succ{background:var(--success-bg);color:var(--success)}
+.tag.err{background:var(--error-bg);color:var(--error)}
+.tag.warn{background:var(--warning-bg);color:#d48806}
+[data-theme="dark"] .tag.warn{color:#ffc53d}
+.tag.info{background:var(--info-bg);color:var(--primary)}
+.tag.gray{background:var(--hover-bg);color:var(--text-3)}
+.tag.cy{background:rgba(19,194,194,.1);color:var(--cyan)}
+.tag .tdot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.status-dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex-shrink:0;position:relative}
+.status-dot.g{background:var(--success);animation:pulse-g 2.2s ease-out infinite}
+.status-dot.r{background:var(--error);animation:pulse-r 2.2s ease-out infinite}
+.status-dot.gray{background:#b9bfc7}
+@keyframes pulse-g{0%{box-shadow:0 0 0 0 rgba(82,196,26,.5)}70%{box-shadow:0 0 0 6px rgba(82,196,26,0)}100%{box-shadow:0 0 0 0 rgba(82,196,26,0)}}
+@keyframes pulse-r{0%{box-shadow:0 0 0 0 rgba(255,77,79,.5)}70%{box-shadow:0 0 0 6px rgba(255,77,79,0)}100%{box-shadow:0 0 0 0 rgba(255,77,79,0)}}
+.st-cell{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:500}
+
+/* ============================== Table ============================== */
+.tbl-wrap{overflow-x:auto}
+table.tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.tbl th{background:var(--table-head-bg);font-weight:600;text-align:left;padding:10px 12px;color:var(--text-2);font-size:12.5px;white-space:nowrap;border-bottom:1px solid var(--card-border);position:relative}
+.tbl th:first-child{border-top-left-radius:0}
+.tbl th .thx{display:inline-flex;align-items:center;gap:5px}
+.tbl th .sort{cursor:pointer;color:var(--text-3);display:inline-flex}
+.tbl th .sort.on{color:var(--primary)}
+.tbl th .sort svg{width:11px;height:11px}
+.tbl td{padding:11px 12px;border-bottom:1px solid var(--card-border);color:var(--text);vertical-align:middle;white-space:nowrap}
+.tbl tbody tr{transition:background .12s}
+.tbl tbody tr:hover{background:var(--table-row-hover)}
+.tbl tbody tr.sel-row{background:var(--primary-bg)}
+.tbl tbody tr:last-child td{border-bottom:none}
+.tbl .cell-main{font-weight:600;display:flex;align-items:center;gap:8px;min-width:0}
+.tbl .cell-sub{font-size:11px;color:var(--text-3);margin-top:1px;font-weight:400}
+.tbl .td-link{color:var(--primary);cursor:pointer;font-weight:500}
+.tbl .td-link:hover{text-decoration:underline}
+.tbl .ops{display:flex;gap:2px;align-items:center}
+.tbl .ops .op{padding:3px 6px;font-size:12px;color:var(--primary);cursor:pointer;border-radius:4px;white-space:nowrap;transition:.12s;font-weight:500}
+.tbl .ops .op:hover{background:var(--primary-bg)}
+.tbl .ops .op.dg{color:var(--error)}
+.tbl .ops .op.dg:hover{background:var(--error-bg)}
+.tbl .sticky-col{position:sticky;right:0;background:var(--card-bg);box-shadow:-6px 0 8px -6px rgba(0,0,0,.06)}
+[data-theme="dark"] .tbl .sticky-col{background:var(--card-bg)}
+.tbl th.sticky-col{background:var(--table-head-bg);z-index:2}
+.tbl tbody tr:hover .sticky-col,.tbl tbody tr.sel-row .sticky-col{background:inherit}
+[data-theme="dark"] .tbl tbody tr:hover .sticky-col{background:#1a2431}
+.cbar{display:inline-flex;align-items:center;gap:7px}
+.cbar .track{width:52px;height:5px;border-radius:3px;background:var(--hover-bg);overflow:hidden}
+.cbar .fill{height:100%;border-radius:3px;background:var(--primary);transition:width .3s;min-width:3px}
+.cbar .fill.hot{background:var(--orange)}
+.cbar .fill.crit{background:var(--error)}
+.cbar .cv{font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums;min-width:44px}
+
+/* pagination */
+.pgn{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--card-border);font-size:12.5px;color:var(--text-2);flex-wrap:wrap}
+.pgn .total{margin-right:auto;font-size:12px;color:var(--text-3)}
+.pgn .pp{width:28px;height:28px;border-radius:5px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--text-2);border:1px solid var(--card-border);background:var(--card-bg);transition:.15s;font-variant-numeric:tabular-nums}
+.pgn .pp:hover{color:var(--primary);border-color:var(--primary-hover)}
+.pgn .pp.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+.pgn .pp.dis{opacity:.4;cursor:not-allowed;pointer-events:none}
+.pgn .pg-sz{display:flex;align-items:center;gap:6px}
+.pgn .pg-sz .select{width:92px}
+.pgn .pg-jump{width:60px;height:28px;text-align:center}
+.pgn .ellipsis{color:var(--text-3);letter-spacing:1px}
+
+/* ============================== Modal ============================== */
+.mask{position:fixed;inset:0;background:var(--mask);z-index:1500;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .22s;padding:24px;backdrop-filter:blur(0px)}
+.mask.show{opacity:1}
+.mask.solid{pointer-events:none}
+.modal{background:var(--card-bg);border-radius:10px;box-shadow:var(--shadow-3);width:520px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;transform:translateY(14px) scale(.97);opacity:0;transition:transform .26s cubic-bezier(.34,1.3,.64,1),opacity .2s;pointer-events:auto;border:1px solid var(--card-border)}
+.mask.show .modal{transform:none;opacity:1}
+.modal.sm{width:400px}.modal.lg{width:760px}.modal.xl{width:920px}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:15px 22px;border-bottom:1px solid var(--card-border);flex-shrink:0}
+.modal-head .mt{font-size:15.5px;font-weight:700;display:flex;align-items:center;gap:9px}
+.modal-head .mt .msub{font-size:12px;color:var(--text-3);font-weight:400;margin-left:4px}
+.modal-close{width:28px;height:28px;border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--text-3);transition:.15s}
+.modal-close:hover{background:var(--hover-bg);color:var(--text);transform:rotate(90deg)}
+.modal-body{padding:20px 22px;overflow-y:auto;flex:1;min-height:0}
+.modal-foot{display:flex;justify-content:flex-end;gap:10px;padding:13px 22px;border-top:1px solid var(--card-border);flex-shrink:0;align-items:center}
+.modal-foot .fl{margin-right:auto;font-size:12px;color:var(--text-3)}
+
+/* drawer */
+.mask.drawer-mask{justify-content:flex-end;padding:0;align-items:stretch}
+.drawer{background:var(--card-bg);width:480px;max-width:92vw;height:100%;box-shadow:var(--shadow-3);display:flex;flex-direction:column;transform:translateX(60px);opacity:0;transition:transform .28s cubic-bezier(.3,.9,.4,1),opacity .2s;pointer-events:auto}
+.mask.show .drawer{transform:none;opacity:1}
+.drawer .modal-head{padding:15px 20px}
+.drawer .modal-body{padding:20px}
+.drawer .modal-foot{padding:12px 20px}
+
+/* ============================== Toast ============================== */
+#toastRoot{position:fixed;top:16px;right:16px;z-index:3000;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+.toast{display:flex;align-items:flex-start;gap:10px;background:var(--card-bg);border-radius:8px;padding:11px 14px;box-shadow:var(--shadow-3);min-width:260px;max-width:400px;pointer-events:auto;transform:translateX(30px);opacity:0;transition:transform .3s cubic-bezier(.3,.9,.4,1),opacity .25s;border:1px solid var(--card-border);position:relative;overflow:hidden;font-size:13px}
+.toast.in{transform:none;opacity:1}
+.toast::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px}
+.toast.success::before{background:var(--success)}
+.toast.error::before{background:var(--error)}
+.toast.warning::before{background:var(--warning)}
+.toast.info::before{background:var(--primary)}
+.toast .t-ic{flex-shrink:0;margin-top:1px}
+.toast .t-ic svg{width:16px;height:16px}
+.toast.success .t-ic{color:var(--success)}
+.toast.error .t-ic{color:var(--error)}
+.toast.warning .t-ic{color:var(--warning)}
+.toast.info .t-ic{color:var(--primary)}
+.toast .t-tt{font-weight:600;margin-bottom:1px}
+.toast .t-tx{color:var(--text-2);font-size:12.5px;line-height:1.5}
+
+/* ============================== Tabs ============================== */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--card-border);overflow-x:auto}
+.tabs .t-item{padding:9px 16px;font-size:13.5px;color:var(--text-2);cursor:pointer;position:relative;white-space:nowrap;transition:color .15s;font-weight:500;display:flex;align-items:center;gap:6px}
+.tabs .t-item:hover{color:var(--text)}
+.tabs .t-item.on{color:var(--primary);font-weight:600}
+.tabs .t-item.on::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2.5px;border-radius:2px;background:var(--primary);animation:tabGrow .22s ease}
+@keyframes tabGrow{from{transform:scaleX(.4);opacity:0}to{transform:none;opacity:1}}
+.tabs .t-item .t-badge{min-width:17px;height:17px;border-radius:8px;background:var(--hover-bg);color:var(--text-3);font-size:10.5px;display:inline-flex;align-items:center;justify-content:center;padding:0 5px;font-weight:600}
+.tabs .t-item.on .t-badge{background:var(--primary-bg);color:var(--primary)}
+.tab-panel{animation:fadeUp .25s ease}
+@keyframes fadeUp{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+
+/* ============================== Steps ============================== */
+.steps{display:flex;align-items:center;margin-bottom:22px;padding:2px 6px}
+.step{display:flex;align-items:center;flex:1;min-width:0}
+.step:last-child{flex:0 0 auto}
+.step .s-dot{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600;background:var(--hover-bg);color:var(--text-3);flex-shrink:0;border:1.5px solid var(--card-border);transition:.2s}
+.step .s-dot svg{width:13px;height:13px}
+.step .s-txt{margin-left:9px;font-size:13px;color:var(--text-3);white-space:nowrap;font-weight:500}
+.step .s-sub{font-size:11px;color:var(--text-3);margin-top:1px}
+.step.on .s-dot{background:var(--primary);color:#fff;border-color:var(--primary);box-shadow:0 0 0 4px rgba(22,119,255,.15)}
+.step.on .s-txt{color:var(--text);font-weight:600}
+.step.done .s-dot{background:var(--success-bg);color:var(--success);border-color:var(--success)}
+.step.done .s-txt{color:var(--text-2)}
+.step-line{flex:1;height:1.5px;background:var(--card-border);margin:0 10px;min-width:16px}
+.step.done+.step .step-line,.step-line.done{background:var(--success)}
+
+/* ============================== Dropdown panels (topbar) ============================== */
+.pop{position:absolute;top:calc(100% + 8px);right:0;background:var(--card-bg);border:1px solid var(--card-border);border-radius:8px;box-shadow:var(--shadow-2);z-index:1600;opacity:0;transform:translateY(-6px);transition:opacity .18s,transform .18s;pointer-events:none;min-width:200px}
+.pop.open{opacity:1;transform:none;pointer-events:auto}
+.pop-item{display:flex;align-items:center;gap:10px;padding:9px 14px;font-size:13px;color:var(--text-2);cursor:pointer;transition:.12s;white-space:nowrap}
+.pop-item:hover{background:var(--hover-bg);color:var(--text)}
+.pop-item.dg{color:var(--error)}
+.pop-item svg{width:15px;height:15px}
+.pop-div{height:1px;background:var(--card-border);margin:4px 0}
+.pop-head{padding:10px 14px;border-bottom:1px solid var(--card-border);font-weight:600;font-size:13px;display:flex;justify-content:space-between;align-items:center}
+.pop-head .sub{font-size:11.5px;color:var(--text-3);font-weight:400}
+.search-pop{width:320px;padding:6px}
+.sr-group{padding:5px 10px 3px;font-size:11px;color:var(--text-3);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.sr-item{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--text-2);transition:.12s}
+.sr-item:hover{background:var(--primary-bg);color:var(--text)}
+.sr-item svg{width:14px;height:14px;color:var(--text-3);flex-shrink:0}
+.sr-item .sr-sub{font-size:11px;color:var(--text-3);margin-left:auto;max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.notif-pop{width:340px}
+.notif-item{display:flex;gap:11px;padding:11px 14px;border-bottom:1px solid var(--card-border);cursor:default}
+.notif-item:last-child{border-bottom:none}
+.notif-item .n-ic{width:30px;height:30px;border-radius:7px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.notif-item .n-ic svg{width:15px;height:15px}
+.notif-item .n-t{font-size:13px;font-weight:500;line-height:1.4}
+.notif-item .n-d{font-size:12px;color:var(--text-2);line-height:1.45;margin-top:2px}
+.notif-item .n-time{font-size:11px;color:var(--text-3);margin-top:4px}
+
+/* ============================== Skeleton / Empty ============================== */
+.skel{position:relative;overflow:hidden;background:var(--skel1);border-radius:6px}
+.skel::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);transform:translateX(-100%);animation:shimmer 1.4s infinite}
+[data-theme="dark"] .skel::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.06),transparent)}
+@keyframes shimmer{to{transform:translateX(100%)}}
+.skel-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:16px;margin-bottom:16px}
+.skel-card{height:118px}
+.skel-row{display:flex;gap:14px}
+.skel-tbl .r{display:flex;gap:14px;padding:13px 20px;border-bottom:1px solid var(--card-border)}
+.skel-tbl .r:last-child{border-bottom:none}
+.skel-tbl .c1{width:22%}.skel-tbl .c2{width:14%}.skel-tbl .c3{width:12%}.skel-tbl .c4{width:10%}.skel-tbl .c5{width:14%}.skel-tbl .c6{flex:1}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:48px 20px;color:var(--text-3);gap:6px}
+.empty .e-ic{margin-bottom:10px;opacity:.75}
+.empty .e-t{font-size:13.5px;color:var(--text-2);font-weight:500}
+.empty .e-d{font-size:12px}
+.empty .e-act{margin-top:14px}
+
+/* ============================== Charts ============================== */
+.chart-box{position:relative}
+.chart-tip{position:fixed;background:rgba(0,10,20,.92);color:#e6edf3;border-radius:6px;padding:7px 11px;font-size:11.5px;pointer-events:none;z-index:2600;box-shadow:var(--shadow-2);display:none;line-height:1.6;backdrop-filter:blur(4px)}
+.chart-tip .ct-t{color:#8b949e;font-size:10.5px;margin-bottom:3px}
+.chart-tip .ct-row{display:flex;align-items:center;gap:7px}
+.chart-tip .ct-row i{width:7px;height:7px;border-radius:2px;flex-shrink:0}
+.chart-tip .ct-row b{font-variant-numeric:tabular-nums;margin-left:auto}
+.chart-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text-2);align-items:center}
+.chart-legend .lg{display:flex;align-items:center;gap:6px}
+.chart-legend .lg i{width:10px;height:3px;border-radius:2px;background:currentColor;flex-shrink:0}
+.chart-legend .lg .cv{font-variant-numeric:tabular-nums;font-weight:600;color:var(--text)}
+.ring-wrap{display:flex;flex-direction:column;align-items:center;gap:5px}
+.ring-wrap .r-label{font-size:10.5px;color:var(--text-3);white-space:nowrap}
+.ring-wrap .r-val{font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+
+/* node list row (dashboard) */
+.node-row{display:flex;align-items:center;gap:18px;padding:13px 6px;border-bottom:1px dashed var(--card-border);cursor:pointer;transition:background .15s}
+.node-row:last-child{border-bottom:none}
+.node-row:hover{background:var(--table-row-hover)}
+.node-info{flex:1;min-width:0}
+.node-info .n-name{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px;min-width:0}
+.node-info .n-name .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+.node-info .n-meta{font-size:11.5px;color:var(--text-3);margin-top:3px;display:flex;gap:10px;flex-wrap:wrap}
+.node-info .n-meta .mono{font-size:11px}
+
+/* ============================== Terminal & Log ============================== */
+.term{background:var(--term-bg);border-radius:8px;overflow:hidden;border:1px solid #1f2733;display:flex;flex-direction:column;height:420px}
+.term-bar{display:flex;align-items:center;gap:8px;padding:9px 14px;background:#161b22;border-bottom:1px solid #21262d}
+.term-bar .dots{display:flex;gap:6px}
+.term-bar .dots i{width:11px;height:11px;border-radius:50%}
+.term-bar .dots i:nth-child(1){background:#ff5f56}.term-bar .dots i:nth-child(2){background:#ffbd2e}.term-bar .dots i:nth-child(3){background:#27c93f}
+.term-bar .t-title{font-family:'JetBrains Mono',Consolas,monospace;font-size:11.5px;color:#8b949e;flex:1;text-align:center}
+.term-bar .t-badge{font-size:10px;color:#8b949e;border:1px solid #30363d;padding:1px 7px;border-radius:4px;font-family:'JetBrains Mono',Consolas,monospace}
+.term-out{flex:1;overflow-y:auto;padding:12px 16px;font-family:'JetBrains Mono','Cascadia Code',Consolas,monospace;font-size:12.5px;line-height:1.65;color:var(--term-text)}
+.term-out .ln{white-space:pre-wrap;word-break:break-all}
+.term-out .c-cmd{color:#79c0ff;font-weight:600}
+.term-out .c-ok{color:#7ee787}
+.term-out .c-dim{color:#8b949e}
+.term-out .c-err{color:#ff7b72}
+.term-out .c-warn{color:#e3b341}
+.term-in{display:flex;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid #21262d;background:#0d1117;font-family:'JetBrains Mono',Consolas,monospace}
+.term-in .p{color:#7ee787;font-size:12.5px;font-weight:600;flex-shrink:0}
+.term-in input{flex:1;background:transparent;border:none;outline:none;color:#e6edf3;font-family:inherit;font-size:12.5px;caret-color:#7ee787}
+.term-in .cursor{width:8px;height:15px;background:#7ee787;animation:blink 1.05s steps(1) infinite;border-radius:1px}
+@keyframes blink{50%{opacity:0}}
+.log-viewer{background:var(--term-bg);border-radius:8px;border:1px solid #1f2733;display:flex;flex-direction:column;height:420px;position:relative;overflow:hidden}
+.log-head{display:flex;align-items:center;gap:10px;padding:9px 14px;background:#161b22;border-bottom:1px solid #21262d;flex-wrap:wrap}
+.log-head .lv-title{font-family:'JetBrains Mono',Consolas,monospace;font-size:11.5px;color:#8b949e;flex:1}
+.log-head .input{height:26px;font-size:12px;background:#0d1117;border-color:#30363d;color:#c9d1d9;width:170px}
+.log-head .input:focus{box-shadow:0 0 0 2px rgba(22,119,255,.2)}
+.log-body{flex:1;overflow-y:auto;padding:10px 14px;font-family:'JetBrains Mono',Consolas,monospace;font-size:12px;line-height:1.7;color:#a8b3bf}
+.log-body .l-t{color:#54667a;margin-right:8px;user-select:none}
+.log-body .l-lv{font-weight:700;margin-right:8px}
+.log-body .lv-i{color:#58a6ff}.log-body .lv-w{color:#e3b341}.log-body .lv-e{color:#ff7b72}.log-body .lv-d{color:#8b949e}
+.log-body .l-msg{color:#c9d1d9;word-break:break-all}
+.log-body .l-msg mark{background:rgba(250,173,20,.4);color:#fff39c;border-radius:2px;padding:0 1px}
+.log-foot{display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid #21262d;background:#161b22;font-size:11px;color:#8b949e}
+.log-foot .autoscroll{margin-left:auto;display:flex;align-items:center;gap:7px}
+.log-empty-tip{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#54667a;font-size:12px}
+
+/* ============================== Progress / Pull ============================== */
+.prog{height:7px;border-radius:4px;background:var(--hover-bg);overflow:hidden;position:relative}
+.prog .p-fill{height:100%;background:linear-gradient(90deg,var(--primary),#4096ff);border-radius:4px;transition:width .4s ease;position:relative}
+.prog .p-fill::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);animation:shimmer 1.2s infinite}
+.pull-stage{display:flex;flex-direction:column;gap:12px;font-family:'JetBrains Mono',Consolas,monospace;font-size:12px;color:var(--text-2);line-height:1.8}
+.pull-stage .st{display:flex;gap:9px;align-items:flex-start;opacity:.35;transition:opacity .3s}
+.pull-stage .st.on{opacity:1}
+.pull-stage .st .st-ic{width:14px;flex-shrink:0;margin-top:3px;display:flex;justify-content:center}
+.pull-stage .st.done .st-ic{color:var(--success)}
+.pull-stage .st.on .st-ic{color:var(--primary)}
+
+/* kv editor rows */
+.kv-row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+.kv-row .input{height:30px;font-size:12.5px}
+.kv-row .x{flex-shrink:0}
+.kv-add{font-size:12.5px;color:var(--primary);cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:4px 2px;font-weight:500}
+.kv-add:hover{opacity:.8}
+.kv-add svg{width:13px;height:13px}
+.kv-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1}
+
+/* detail list */
+.dlist{display:grid;grid-template-columns:repeat(2,1fr);gap:0 28px}
+.dlist.full{grid-template-columns:1fr}
+.dl-item{display:flex;padding:9px 0;border-bottom:1px dashed var(--card-border);font-size:13px;align-items:flex-start;gap:12px}
+.dl-item .dk{width:100px;color:var(--text-3);flex-shrink:0;font-size:12.5px}
+.dl-item .dv{flex:1;min-width:0;word-break:break-all;color:var(--text);font-weight:500}
+.dl-item .dv .mono{font-size:12px}
+
+/* dashboard grids */
+.dash-stats{display:grid;grid-template-columns:repeat(6,1fr);gap:16px;margin-bottom:16px}
+.dash-two{display:grid;grid-template-columns:1.35fr 1fr;gap:16px;margin-bottom:16px}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.monitor-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+
+/* misc */
+.divider{height:1px;background:var(--card-border);margin:18px 0}
+.subtle{font-size:12px;color:var(--text-3)}
+.mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}.mb12{margin-bottom:12px}.mb16{margin-bottom:16px}
+.flex{display:flex;align-items:center;gap:8px}.flexb{display:flex;justify-content:space-between;align-items:center}
+.grow{flex:1;min-width:0}
+.gap4{gap:4px}.gap8{gap:8px}.gap12{gap:12px}.gap16{gap:16px}
+.wrap{flex-wrap:wrap}
+.link{color:var(--primary);cursor:pointer;font-weight:500}
+.link:hover{opacity:.8}
+.off-tag{filter:saturate(.55)}
+.warn-strip{display:flex;gap:10px;align-items:center;background:var(--warning-bg);border:1px solid rgba(250,173,20,.35);color:#ad6800;border-radius:8px;padding:10px 16px;font-size:12.5px;margin-bottom:16px}
+[data-theme="dark"] .warn-strip{color:#ffc53d}
+.perm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.perm-cell{border:1px solid var(--card-border);border-radius:8px;padding:12px 14px}
+.perm-cell .pc-t{font-size:13px;font-weight:600;margin-bottom:9px;display:flex;align-items:center;gap:8px}
+.perm-line{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12.5px;color:var(--text-2)}
+.footer-note{display:flex;justify-content:space-between;align-items:center;padding:16px 4px 2px;font-size:11.5px;color:var(--text-3);margin-top:auto;max-width:100%}
+
+/* table toolbar */
+.tbl-toolbar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--card-border);flex-wrap:wrap}
+.tbl-toolbar .tb-count{font-size:12px;color:var(--text-3);margin-left:4px}
+.tbl-toolbar .grow{flex:1}
+.batch-tag{display:flex;align-items:center;gap:8px;background:var(--primary-bg);border:1px solid rgba(22,119,255,.25);border-radius:7px;padding:5px 12px;font-size:12.5px;color:var(--primary);animation:fadeUp .2s ease}
+.batch-tag .x{cursor:pointer;opacity:.7;display:flex}
+.batch-tag .x:hover{opacity:1}
+
+/* media queries */
+@media (max-width:1600px){.dash-stats{grid-template-columns:repeat(6,1fr)}.dash-two{grid-template-columns:1.3fr 1fr}}
+@media (max-width:1440px){.dash-stats{grid-template-columns:repeat(3,1fr)}.monitor-grid{grid-template-columns:1fr}.dlist{grid-template-columns:1fr}}
+@media (max-width:1200px){.dash-two{grid-template-columns:1fr}.dash-stats{grid-template-columns:repeat(2,1fr)}.grid-4{grid-template-columns:repeat(2,1fr)}.perm-grid{grid-template-columns:1fr 1fr}}
+@media (max-width:900px){.tb-search{width:140px}.tb-search .ph{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms !important;transition-duration:.01ms !important}}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <nav class="side-menu" id="sideMenu"></nav>
+    <div class="side-footer">DockOps · v2.4.1</div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="tb-fold" id="foldBtn" data-act="toggleFold" title="折叠侧边菜单"></div>
+      <div class="tb-logo">
+        <div class="logo-mark"></div>
+        <div class="logo-name">Dock<b>Ops</b><span class="ver">v2.4.1</span></div>
+      </div>
+      <div class="tb-right">
+        <div class="tb-search" id="gSearchWrap">
+          <span id="gSearchIc"></span>
+          <input id="gSearchInput" placeholder="搜索容器 / 节点 / 镜像 / 页面" autocomplete="off">
+          <kbd>Ctrl K</kbd>
+        </div>
+        <div class="tb-btn" id="themeBtn" data-act="toggleTheme" title="切换主题"></div>
+        <div class="tb-btn" id="notifBtn" data-act="toggleNotif" title="通知"></div>
+        <div class="tb-user" id="userBtn" data-act="toggleUser" style="position:relative">
+          <div class="avatar">陈</div>
+          <div><div class="un">陈运维</div><div class="ur">系统管理员</div></div>
+          <span class="chev" id="userChev"></span>
+          <div class="pop" id="userPop" style="right:0;min-width:220px">
+            <div class="pop-head" style="padding:12px 14px 10px">
+              <div>
+                <div style="font-weight:600;font-size:13.5px">陈运维</div>
+                <div class="sub" style="font-size:11px;margin-top:2px">chen.ops@dockops.io</div>
+              </div>
+              <div class="tag info">系统管理员</div>
+            </div>
+            <div class="pop-div"></div>
+            <div class="pop-item" data-act="openProfile">个人设置</div>
+            <div class="pop-item" data-act="openProfile2">偏好配置</div>
+            <div class="pop-div"></div>
+            <div class="pop-item dg" data-act="logout">退出登录</div>
+          </div>
+        </div>
+        <div class="pop" id="notifPop" style="position:fixed"></div>
+        <div class="pop search-pop" id="searchPop" style="position:fixed"></div>
+      </div>
+    </header>
+    <main class="content" id="content"></main>
+  </div>
+</div>
+<div id="modalRoot"></div>
+<div id="toastRoot"></div>
+<div class="chart-tip" id="chartTip"></div>
+<script>
+'use strict';
+/* ============================================================ Icons ============================================================ */
+const ICONS={
+grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+server:'<rect x="2" y="4" width="20" height="7" rx="1.5"/><rect x="2" y="13" width="20" height="7" rx="1.5"/><circle cx="6.3" cy="7.5" r="1" fill="currentColor" stroke="none"/><circle cx="6.3" cy="16.5" r="1" fill="currentColor" stroke="none"/>',
+box:'<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
+layers:'<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+network:'<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+activity:'<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+sliders:'<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+search:'<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+bell:'<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+sun:'<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
+moon:'<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+menu:'<line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>',
+chevdown:'<polyline points="6 9 12 15 18 9"/>',
+chevright:'<polyline points="9 18 15 12 9 6"/>',
+chevleft:'<polyline points="15 18 9 12 15 6"/>',
+chevup:'<polyline points="18 15 12 9 6 15"/>',
+x:'<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+plus:'<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+more:'<circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
+refresh:'<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+play:'<polygon points="5 3 19 12 5 21 5 3"/>',
+stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',
+trash:'<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>',
+terminal:'<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+edit:'<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
+eye:'<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+check:'<polyline points="20 6 9 17 4 12"/>',
+checkc:'<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+alertc:'<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+infoc:'<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+xc:'<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
+filter:'<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+cpu:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
+drive:'<line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/>',
+copy:'<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+up:'<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
+down:'<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
+user:'<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+userplus:'<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="17" y1="11" x2="23" y2="11"/>',
+users:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+lock:'<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+globe:'<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+zap:'<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+chart:'<line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/>',
+folder:'<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+ext:'<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+arrowr:'<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>'
+};
+function icon(n,s=16,sw=1.8){return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]||''}</svg>`}
+
+/* ============================================================ Mock Data ============================================================ */
+const NODES=[
+{id:'n1',name:'prod-node-01',ip:'192.168.1.101',docker:'26.1.4',os:'Ubuntu 22.04 LTS',cores:8,mem:32,status:'online',created:'2026-03-12 10:24',cpu:62,memu:71,disk:48,role:'生产 · 应用层',containers:4},
+{id:'n2',name:'prod-node-02',ip:'192.168.1.102',docker:'26.1.4',os:'Ubuntu 22.04 LTS',cores:16,mem:64,status:'online',created:'2026-03-12 10:31',cpu:34,memu:56,disk:61,role:'生产 · 数据层',containers:3},
+{id:'n3',name:'dev-node-01',ip:'192.168.2.201',docker:'25.0.3',os:'Debian 12',cores:4,mem:16,status:'online',created:'2026-06-08 14:02',cpu:18,memu:42,disk:31,role:'开发 · 观测栈',containers:3},
+{id:'n4',name:'dev-node-02',ip:'192.168.2.202',docker:'24.0.9',os:'CentOS 7.9',cores:4,mem:16,status:'offline',created:'2026-06-08 14:05',cpu:0,memu:0,disk:0,role:'开发 · CI构建',containers:0},
+{id:'n5',name:'staging-node',ip:'192.168.3.10',docker:'26.1.4',os:'Rocky Linux 9.3',cores:8,mem:32,status:'online',created:'2026-09-20 09:48',cpu:47,memu:38,disk:22,role:'预发 · 对象存储',containers:2}
+];
+const CONTAINERS=[
+{id:'c8f21ab9c3d1',name:'nginx-proxy',node:'prod-node-01',image:'nginx:1.25.3',ports:'0.0.0.0:80→80/tcp, 443→443/tcp',status:'running',cpu:3.2,mem:86.5,created:'2026-11-18 09:32',uptime:'7天'},
+{id:'a3d92e17f8b0',name:'redis-cache',node:'prod-node-01',image:'redis:7.2-alpine',ports:'127.0.0.1:6379→6379/tcp',status:'running',cpu:1.1,mem:18.2,created:'2026-11-18 09:36',uptime:'7天'},
+{id:'e77b0c4f2a19',name:'mysql-master',node:'prod-node-02',image:'mysql:8.0.36',ports:'10.0.1.10:3306→3306/tcp',status:'running',cpu:8.7,mem:512.4,created:'2026-11-02 15:10',uptime:'23天'},
+{id:'f0d31a88c5e2',name:'app-backend',node:'prod-node-02',image:'registry.local/app/backend:v2.3.1',ports:'—',status:'exited',exitCode:'137 (OOMKilled)',cpu:0,mem:0,created:'2026-11-23 22:04',uptime:'—'},
+{id:'b5c72e90a4d3',name:'worker-queue',node:'prod-node-02',image:'registry.local/app/worker:v2.3.1',ports:'—',status:'running',cpu:2.2,mem:64.1,created:'2026-11-20 11:44',uptime:'5天'},
+{id:'9e14c3d2b7f6',name:'grafana-obs',node:'dev-node-01',image:'grafana/grafana:10.2.0',ports:'0.0.0.0:3000→3000/tcp',status:'running',cpu:2.4,mem:128.9,created:'2026-11-06 13:20',uptime:'19天'},
+{id:'2d8a5f6be104',name:'prometheus',node:'dev-node-01',image:'prom/prometheus:v2.51.0',ports:'0.0.0.0:9090→9090/tcp',status:'running',cpu:4.1,mem:256.7,created:'2026-11-06 13:18',uptime:'19天'},
+{id:'c9f0ee3a7412',name:'minio-s3',node:'staging-node',image:'minio/minio:RELEASE.2026-01',ports:'0.0.0.0:9000-9001→9000',status:'running',cpu:1.8,mem:204.1,created:'2026-10-28 08:55',uptime:'28天'},
+{id:'41a9b7d5cc08',name:'docs-wiki',node:'staging-node',image:'registry.local/wiki/docs:v1.8',ports:'—',status:'stopped',cpu:0,mem:0,created:'2026-11-12 16:30',uptime:'—'},
+{id:'ad3e60c17f99',name:'test-runner',node:'dev-node-01',image:'registry.local/ci/runner:v4',ports:'—',status:'stopped',cpu:0,mem:0,created:'2026-11-21 10:12',uptime:'—'}
+];
+const IMAGES=[
+{id:'sha256:2ac3…f81d',name:'nginx',tag:'1.25.3',node:'prod-node-01',size:'187 MB',created:'2026-11-10 09:20',used:1},
+{id:'sha256:7e1a…92cd',name:'redis',tag:'7.2-alpine',node:'prod-node-01',size:'41.2 MB',created:'2026-11-10 09:22',used:1},
+{id:'sha256:8b9f…34ab',name:'mysql',tag:'8.0.36',node:'prod-node-02',size:'587 MB',created:'2026-11-01 15:08',used:1},
+{id:'sha256:c2d7…665f',name:'grafana/grafana',tag:'10.2.0',node:'dev-node-01',size:'312 MB',created:'2026-11-05 13:10',used:1},
+{id:'sha256:1f6e…8a3c',name:'prom/prometheus',tag:'v2.51.0',node:'dev-node-01',size:'235 MB',created:'2026-11-05 13:08',used:1},
+{id:'sha256:9a41…7d0e',name:'minio/minio',tag:'RELEASE.2026-01',node:'staging-node',size:'168 MB',created:'2026-10-27 08:50',used:1},
+{id:'sha256:4d7c…21b9',name:'registry.local/app/backend',tag:'v2.3.1',node:'prod-node-02',size:'214 MB',created:'2026-11-23 21:58',used:0},
+{id:'sha256:e3b0…44ce',name:'registry.local/app/worker',tag:'v2.3.1',node:'prod-node-02',size:'96.5 MB',created:'2026-11-23 21:59',used:0},
+{id:'sha256:b8c9…55de',name:'registry.local/wiki/docs',tag:'v1.8',node:'staging-node',size:'87 MB',created:'2026-11-12 16:26',used:0}
+];
+const VOLUMES=[
+{id:'vol-01',name:'mysql-data',node:'prod-node-02',driver:'local',mount:'/var/lib/mysql',containers:['mysql-master'],created:'2026-11-02 15:10',size:'3.2 GB'},
+{id:'vol-02',name:'redis-data',node:'prod-node-01',driver:'local',mount:'/data',containers:['redis-cache'],created:'2026-11-18 09:36',size:'186 MB'},
+{id:'vol-03',name:'prom-data',node:'dev-node-01',driver:'local',mount:'/prometheus',containers:['prometheus'],created:'2026-11-06 13:18',size:'1.1 GB'},
+{id:'vol-04',name:'grafana-data',node:'dev-node-01',driver:'local',mount:'/var/lib/grafana',containers:['grafana-obs'],created:'2026-11-06 13:20',size:'420 MB'},
+{id:'vol-05',name:'minio-data',node:'staging-node',driver:'local',mount:'/data',containers:['minio-s3'],created:'2026-10-28 08:55',size:'12.8 GB'},
+{id:'vol-06',name:'build-cache',node:'dev-node-02',driver:'local',mount:'/cache',containers:[],created:'2026-08-14 11:02',size:'8.6 GB'}
+];
+const NETWORKS=[
+{id:'net-01',name:'bridge',cid:'1a5e…2b90',node:'全部节点',driver:'bridge',subnet:'172.17.0.0/16',gateway:'172.17.0.1',containers:12,created:'内置'},
+{id:'net-02',name:'host',cid:'f3a8…c110',node:'全部节点',driver:'host',subnet:'—',gateway:'—',containers:0,created:'内置'},
+{id:'net-03',name:'none',cid:'9d0c…4e72',node:'全部节点',driver:'null',subnet:'—',gateway:'—',containers:1,created:'内置'},
+{id:'net-04',name:'app-net',cid:'c7f2…0a3b',node:'prod-node-01',driver:'bridge',subnet:'172.20.0.0/16',gateway:'172.20.0.1',containers:2,created:'2026-03-14 10:22'},
+{id:'net-05',name:'monitoring',cid:'e1b6…93d4',node:'dev-node-01',driver:'bridge',subnet:'172.21.0.0/16',gateway:'172.21.0.1',containers:3,created:'2026-11-05 13:15'}
+];
+const AUDIT=[
+{id:'A-1024',user:'陈运维',node:'prod-node-01',type:'容器',action:'创建容器 nginx-proxy（镜像 nginx:1.25.3）',result:'success',time:'2026-11-24 09:32',params:'{"image":"nginx:1.25.3","ports":[{"host":80,"container":80,"proto":"tcp"},{"host":443,"container":443,"proto":"tcp"}],"restart":"always","network":"app-net"}'},
+{id:'A-1023',user:'陈运维',node:'prod-node-01',type:'网络',action:'创建网络 app-net（172.20.0.0/16）',result:'success',time:'2026-11-24 09:28',params:'{"driver":"bridge","subnet":"172.20.0.0/16","gateway":"172.20.0.1","labels":{"team":"infra"}}'},
+{id:'A-1022',user:'王开发',node:'prod-node-02',type:'镜像',action:'拉取镜像 mysql:8.0.36',result:'success',time:'2026-11-23 22:10',params:'{"registry":"docker.io","name":"mysql","tag":"8.0.36","digest":"sha256:8b9f…34ab"}'},
+{id:'A-1021',user:'陈运维',node:'prod-node-02',type:'容器',action:'停止容器 app-backend',result:'success',time:'2026-11-23 22:03',params:'{"container":"app-backend","timeout":10}'},
+{id:'A-1020',user:'王开发',node:'dev-node-02',type:'容器',action:'删除容器 ci-build-27',result:'success',time:'2026-11-23 18:47',params:'{"container":"ci-build-27","force":true,"volumes":false}'},
+{id:'A-1019',user:'李平台',node:'dev-node-01',type:'卷',action:'创建卷 prom-data',result:'success',time:'2026-11-06 13:18',params:'{"driver":"local","labels":{"app":"prometheus"}}'},
+{id:'A-1018',user:'王开发',node:'dev-node-01',type:'容器',action:'启动容器 grafana-obs',result:'success',time:'2026-11-06 13:20',params:'{"container":"grafana-obs"}'},
+{id:'A-1017',user:'陈运维',node:'staging-node',type:'容器',action:'重启容器 minio-s3',result:'success',time:'2026-11-05 16:40',params:'{"container":"minio-s3","wait":30}'},
+{id:'A-1016',user:'李平台',node:'dev-node-02',type:'镜像',action:'删除镜像 registry.local/ci/base:old',result:'error',time:'2026-11-04 11:15',params:'{"image":"registry.local/ci/base:old","error":"image is being used by stopped container ci-build-25"}'},
+{id:'A-1015',user:'王开发',node:'dev-node-01',type:'卷',action:'创建卷 prom-data',result:'error',time:'2026-11-06 13:16',params:'{"driver":"local","error":"volume name already exists"}'},
+{id:'A-1014',user:'陈运维',node:'—',type:'登录',action:'用户登录（192.168.1.50 · Chrome）',result:'success',time:'2026-11-24 08:52',params:'{"ip":"192.168.1.50","ua":"Mozilla/5.0 Chrome/131.0","mfa":true}'},
+{id:'A-1013',user:'李平台',node:'—',type:'登录',action:'用户登录（192.168.3.21 · Firefox）',result:'error',time:'2026-11-23 09:12',params:'{"ip":"192.168.3.21","ua":"Firefox/142.0","error":"password expired"}'}
+];
+const USERS=[
+{id:'u1',name:'陈运维',role:'系统管理员',email:'chen.ops@dockops.io',enabled:true,created:'2026-03-01 10:00'},
+{id:'u2',name:'王开发',role:'开发工程师',email:'wang.dev@dockops.io',enabled:true,created:'2026-05-11 14:20'},
+{id:'u3',name:'李平台',role:'运维工程师',email:'li.plat@dockops.io',enabled:true,created:'2026-06-02 09:30'},
+{id:'u4',name:'赵访客',role:'只读访客',email:'zhao.guest@dockops.io',enabled:false,created:'2026-09-15 16:48'}
+];
+const ROLES=[
+{id:'r1',name:'系统管理员',desc:'拥有平台全部模块的管理与审批权限',members:1,perms:12,color:'#722ed1'},
+{id:'r2',name:'运维工程师',desc:'节点/容器/镜像/网络的完整操作权限',members:1,perms:10,color:'#1677ff'},
+{id:'r3',name:'开发工程师',desc:'容器与镜像操作，仅限开发环境节点',members:1,perms:6,color:'#13c2c2'},
+{id:'r4',name:'只读访客',desc:'仅可查看各资源列表与监控图表',members:1,perms:3,color:'#8c8c8c'}
+];
+const REPOS=[
+{id:'reg1',url:'registry.local',name:'企业私有仓库',user:'ci-bot',enabled:true,created:'2026-03-05 10:20'},
+{id:'reg2',url:'registry.cn-hangzhou.aliyuncs.com/company',name:'杭州云上企业镜像仓',user:'deployer',enabled:true,created:'2026-04-18 11:02'},
+{id:'reg3',url:'harbor.corp.io',name:'总部 Harbor 仓库',user:'svc-ops',enabled:false,created:'2026-08-22 09:40'}
+];
+const NOTIFS=[
+{type:'error',title:'节点 dev-node-02 离线超过 24 小时',desc:'SSH 连接超时，最后心跳 2026-11-23 18:44。建议检查主机网络与 sshd 服务。',time:'2026-11-24 08:12'},
+{type:'warning',title:'prod-node-02 磁盘使用率 82%',desc:'/var/lib/docker 目录占用 61%，接近阈值 80%，建议清理未使用的镜像与构建缓存。',time:'2026-11-25 06:30'},
+{type:'success',title:'镜像拉取完成',desc:'registry.local/app/backend:v2.3.1 已同步至 prod-node-02（214 MB）。',time:'2026-11-23 22:10'}
+];
+const TERM_CMDS={
+'help':'可用命令（原型演示）：\n  docker ps        查看运行中的容器\n  ls               列出当前目录\n  cat /etc/os-release  查看系统信息\n  uptime           查看运行时间\n  clear            清屏\n  exit             关闭终端',
+'docker ps':'CONTAINER ID   IMAGE            STATUS         PORTS                      NAMES\nc8f21ab9c3d1   nginx:1.25.3     Up 7 days      0.0.0.0:80→80/tcp          nginx-proxy\na3d92e17f8b0   redis:7.2-alpine Up 7 days      127.0.0.1:6379→6379/tcp   redis-cache\ne77b0c4f2a19   mysql:8.0.36     Up 23 days     10.0.1.10:3306→3306/tcp    mysql-master\nb5c72e90a4d3   worker:v2.3.1    Up 5 days      —                           worker-queue',
+'ls':'bin   dev  etc  home  lib  media  mnt  opt  proc\nroot  run   sbin  srv  sys  tmp  usr  var\napp   logs  data',
+'cat /etc/os-release':'PRETTY_NAME="Ubuntu 22.04 LTS"\nNAME="Ubuntu"\nVERSION_ID="22.04"\nID=ubuntu\nHOME_URL="https://www.ubuntu.com/"',
+'uptime':' 09:41:02 up 7 days,  3:12,  1 user,  load average: 0.42, 0.38, 0.35',
+'docker --version':'Docker version 26.1.4, build 8b9f34a'
+};
+const LOG_SEEDS=[
+{lv:'info',msg:'GET /api/health 200 3ms'},
+{lv:'info',msg:'GET /api/v1/metrics 200 12ms'},
+{lv:'info',msg:'worker#1 heartbeat ok (queue=32)'},
+{lv:'info',msg:'GET /api/v1/containers 200 45ms'},
+{lv:'warn',msg:'connection reset by peer 10.0.1.50:52118'},
+{lv:'info',msg:'POST /api/v1/deploy 202 accepted'},
+{lv:'info',msg:'GET /static/app.css 200 1ms'},
+{lv:'info',msg:'db query SELECT * FROM jobs WHERE status=\'pending\' — 18 rows, 23ms'},
+{lv:'error',msg:'upstream timeout: mysql-master:3306 after 5000ms'},
+{lv:'info',msg:'GET /api/v1/logs?tail=200 200 88ms'},
+{lv:'warn',msg:'slow request: POST /api/v1/rebuild 742ms > 500ms'},
+{lv:'info',msg:'GET /api/v1/images 200 61ms'}
+];
+/* ============================================================ Utils & Components ============================================================ */
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const ACTIONS={};
+function mulberry(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function seriesGen(seed,n,base,amp,lo=2,hi=96){const r=mulberry(seed);const a=[];let v=base;for(let i=0;i<n;i++){v+=(r()-.5)*amp;v=Math.max(lo,Math.min(hi,v));a.push(v)}return a}
+function timeLabels(n,spanMin,t0){const out=[];const base=t0?new Date(t0):new Date(2026,10,25,10,0,0);for(let i=n-1;i>=0;i--){const d=new Date(base.getTime()-i*spanMin*60000);out.push(`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`)}return out}
+
+/* Toast */
+function toast(type,title,desc=''){
+  const root=$('#toastRoot');const t=document.createElement('div');t.className=`toast ${type}`;
+  t.innerHTML=`<div class="t-ic">${icon(type==='success'?'checkc':type==='error'?'xc':type==='warning'?'alertc':'infoc',16)}</div><div><div class="t-tt">${title}</div>${desc?`<div class="t-tx">${desc}</div>`:''}</div>`;
+  root.appendChild(t);requestAnimationFrame(()=>t.classList.add('in'));
+  setTimeout(()=>{t.classList.remove('in');setTimeout(()=>t.remove(),320)},3400);
+}
+/* Modal */
+function openModal(o){
+  const root=$('#modalRoot');const wrap=document.createElement('div');wrap.className='mask';
+  wrap.innerHTML=`<div class="modal ${o.cls||''}" ${o.width?`style="width:${o.width}"`:''}>
+    <div class="modal-head"><div class="mt">${o.title}${o.sub?`<span class="msub">${o.sub}</span>`:''}</div><div class="modal-close">${icon('x',16)}</div></div>
+    <div class="modal-body">${o.content}</div>${o.footer!==undefined?`<div class="modal-foot">${o.footer}</div>`:''}</div>`;
+  root.appendChild(wrap);
+  requestAnimationFrame(()=>wrap.classList.add('show'));
+  wrap._close=()=>{if(!wrap.isConnected)return;wrap.classList.remove('show');setTimeout(()=>wrap.remove(),260)};
+  wrap.querySelector('.modal-close').onclick=()=>wrap._close();
+  wrap.addEventListener('mousedown',e=>{if(e.target===wrap&&o.maskClose!==false)wrap._close()});
+  initSelects(wrap);
+  if(o.onMount)o.onMount(wrap);
+  return wrap;
+}
+function confirmDialog(o){
+  const m=openModal({title:o.title||'确认操作',width:'430px',cls:'sm',maskClose:false,
+    content:`<div style="display:flex;gap:13px;align-items:flex-start">${icon(o.danger?'alertc':'infoc',21,1.8)}<div style="font-size:13.5px;line-height:1.6;color:var(--text-2)">${o.content}</div></div>`,
+    footer:`<button class="btn btn-default" data-mcancel>取消</button><button class="btn ${o.danger?'btn-danger-solid':'btn-primary'}" data-mok>${o.okText||'确认'}</button>`});
+  m.querySelector('[data-mcancel]').onclick=()=>m._close();
+  m.querySelector('[data-mok]').onclick=()=>{m._close();o.onOk&&o.onOk()};
+  return m;
+}
+function openDrawer(o){
+  const root=$('#modalRoot');const wrap=document.createElement('div');wrap.className='mask drawer-mask';
+  wrap.innerHTML=`<div class="drawer" ${o.width?`style="width:${o.width}"`:''}>
+    <div class="modal-head"><div class="mt">${o.title}${o.sub?`<span class="msub">${o.sub}</span>`:''}</div><div class="modal-close">${icon('x',16)}</div></div>
+    <div class="modal-body">${o.content}</div>${o.footer!==undefined?`<div class="modal-foot">${o.footer}</div>`:''}</div>`;
+  root.appendChild(wrap);requestAnimationFrame(()=>wrap.classList.add('show'));
+  wrap._close=()=>{if(!wrap.isConnected)return;wrap.classList.remove('show');setTimeout(()=>wrap.remove(),260)};
+  wrap.querySelector('.modal-close').onclick=()=>wrap._close();
+  wrap.addEventListener('mousedown',e=>{if(e.target===wrap&&o.maskClose!==false)wrap._close()});
+  initSelects(wrap);
+  if(o.onMount)o.onMount(wrap);
+  return wrap;
+}
+/* fake loading on button */
+function btnLoading(btn,ms,cb){
+  btn.classList.add('loading');btn.disabled=true;
+  const sp=document.createElement('span');sp.className='spin';btn.prepend(sp);
+  setTimeout(()=>{sp.remove();btn.classList.remove('loading');btn.disabled=false;cb&&cb()},ms);
+}
+/* Custom select */
+function selHTML(opts,ph,val,name){
+  return `<div class="select"${name?` data-name="${name}"`:''}><div class="sel-trigger" data-value="${val??''}">
+    <span class="sv ${val==null||val===''?'ph':''}">${val==null||val===''?ph:(opts.find(o=>String(o.v)===String(val))||{t:val}).t}</span>${icon('chevdown',12,2)}
+  </div><div class="sel-panel">${opts.map(o=>`<div class="sel-opt" data-value="${esc(o.v)}">${esc(o.t)}${String(o.v)===String(val)?icon('check',12,2.4):''}</div>`).join('')}</div></div>`;
+}
+const OPT_NODES=NODES.map(n=>({v:n.name,t:n.name}));
+const OPT_NODES_ALL=[{v:'',t:'全部节点'}].concat(OPT_NODES);
+const OPT_STATUS_C=[{v:'',t:'全部状态'},{v:'running',t:'运行中'},{v:'stopped',t:'已停止'},{v:'exited',t:'异常'}];
+function initSelects(root){
+  $$('.select',root).forEach(sel=>{
+    if(sel._init)return;sel._init=1;
+    const trig=sel.querySelector('.sel-trigger'),panel=sel.querySelector('.sel-panel'),sv=trig.querySelector('.sv');
+    trig.addEventListener('click',e=>{e.stopPropagation();
+      const open=panel.classList.toggle('open');trig.classList.toggle('open',open);
+    });
+    panel.addEventListener('click',e=>{
+      const opt=e.target.closest('.sel-opt');if(!opt)return;
+      trig.dataset.value=opt.dataset.value;
+      sv.textContent=opt.textContent.replace(/^✓?\s*/,'');sv.textContent=opt.dataset.label||opt.textContent.trim();sv.classList.remove('ph');
+      panel.querySelectorAll('.sel-opt').forEach(o=>{o.classList.toggle('sel',o===opt);const ck=o.querySelector('.ck');if(ck)ck.remove()});
+      const ck=document.createElement('span');ck.className='ck';ck.innerHTML=icon('check',12,2.4);opt.appendChild(ck);
+      panel.classList.remove('open');trig.classList.remove('open');
+      sel.dispatchEvent(new CustomEvent('selchange',{detail:opt.dataset.value}));
+    });
+  });
+}
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.select'))$$('.sel-panel.open').forEach(p=>{p.classList.remove('open');const t=p.parentElement&&p.parentElement.querySelector('.sel-trigger');if(t)t.classList.remove('open')});
+  if(!e.target.closest('.pop')&&!e.target.closest('#notifBtn')&&!e.target.closest('#userBtn')&&!e.target.closest('#gSearchWrap'))closeAllPops();
+});
+function closeAllPops(){$$('.pop.open').forEach(p=>p.classList.remove('open'))}
+/* Switch */
+function switchHTML(on,cls=''){return `<span class="switch ${on?'on':''} ${cls}" data-act="toggleSwitch"></span>`}
+/* Checkbox */
+function cbxHTML(checked,ind=''){return `<span class="cbx ${checked?'on':''} ${ind}" data-cbx></span>`}
+/* Pagination */
+function pgnHTML(total,page,pages){
+  let btns='';
+  const show=pages>7?[1,'...',pages-1,pages].map(p=>p):Array.from({length:pages},(_,i)=>i+1);
+  if(pages>7){show.length=0;for(let i=1;i<=pages;i++){if(i===1||i===pages||(i>=page-1&&i<=page+1))show.push(i);else if(i===page-2||i===page+2)show.push('...')}}
+  show.forEach(p=>{btns+=p==='...'?`<span class="ellipsis">···</span>`:`<span class="pp ${p===page?'on':''}" data-act="pg" data-arg="${p}">${p}</span>`});
+  return `<div class="pgn"><span class="total">共 ${total} 条记录</span>
+    <span class="pp ${page<=1?'dis':''}" data-act="pg-prev">${icon('chevleft',13,2.2)}</span>${btns}
+    <span class="pp ${page>=pages?'dis':''}" data-act="pg-next">${icon('chevright',13,2.2)}</span>
+    <span class="pg-sz"><span class="subtle">10 条/页</span><span class="pp" data-act="pg-jump">${icon('arrowr',12,2)}</span></span></div>`;
+}
+/* Empty */
+function emptyHTML(msg='暂无数据',sub='',act=''){
+  return `<div class="empty">${`<svg width="86" height="64" viewBox="0 0 86 64" fill="none" stroke="var(--text-3)" stroke-width="1.3" opacity=".55"><path d="M43 8 L72 24 L43 40 L14 24 Z" stroke-dasharray="0"/><path d="M14 24 v18 l29 16 v-18" /><path d="M72 24 v18 L43 58"/><path d="M14 42 L43 58 L72 42" stroke-dasharray="4 4"/></svg>`}
+    <div class="e-t">${msg}</div>${sub?`<div class="e-d">${sub}</div>`:''}${act?`<div class="e-act">${act}</div>`:''}</div>`;
+}
+/* Skeletons */
+function skelTbl(n=6){let r='';for(let i=0;i<n;i++)r+=`<div class="r"><div class="skel c1" style="height:14px"></div><div class="skel c2" style="height:14px"></div><div class="skel c3" style="height:14px"></div><div class="skel c4" style="height:14px"></div><div class="skel c5" style="height:14px"></div><div class="skel c6" style="height:14px"></div></div>`;
+  return `<div class="card"><div class="skel-tbl">${r}</div></div>`}
+function skelStats(){return `<div class="skel-grid">${'<div class="skel-card skel"></div>'.repeat(6)}</div>`}
+function skelFilter(){return `<div class="filter-bar"><div class="skel" style="width:160px;height:32px"></div><div class="skel" style="width:150px;height:32px"></div><div class="skel" style="width:120px;height:32px"></div><div class="skel" style="width:64px;height:32px"></div><div class="filter-spacer"></div><div class="skel" style="width:110px;height:32px"></div></div>`}
+
+/* ============================================================ Charts ============================================================ */
+function smoothPath(pts){
+  if(!pts.length)return'';
+  let d=`M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for(let i=1;i<pts.length;i++){
+    const p0=pts[Math.max(0,i-2)],p1=pts[i-1],p2=pts[i],p3=pts[Math.min(pts.length-1,i+1)];
+    const c1x=p1[0]+(p2[0]-p0[0])/6,c1y=p1[1]+(p2[1]-p0[1])/6,c2x=p2[0]-(p3[0]-p1[0])/6,c2y=p2[1]-(p3[1]-p1[1])/6;
+    d+=` C ${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+function sparkline(vals,w=110,h=30,color='#1677ff'){
+  const max=Math.max(...vals)*1.15||1;
+  const pts=vals.map((v,i)=>[i/(vals.length-1)*w,h-3-(v/max)*(h-6)]);
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="overflow:visible">
+    <path d="${smoothPath(pts)} L ${w} ${h} L 0 ${h} Z" fill="${color}" opacity=".13" stroke="none"/>
+    <path d="${smoothPath(pts)}" stroke="${color}" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <circle cx="${pts[pts.length-1][0]}" cy="${pts[pts.length-1][1]}" r="2.6" fill="${color}"/></svg>`;
+}
+function ring(pct,size=66,color='#1677ff'){
+  const r=(size-9)/2,c=2*Math.PI*r;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+    <circle cx="${size/2}" cy="${size/2}" r="${r}" stroke="var(--hover-bg)" stroke-width="6.5" fill="none"/>
+    <circle cx="${size/2}" cy="${size/2}" r="${r}" stroke="${color}" stroke-width="6.5" fill="none" stroke-linecap="round"
+      stroke-dasharray="${(Math.max(0,pct)/100*c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size/2} ${size/2})" style="transition:stroke-dasharray .5s"/>
+    <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="${Math.round(size*.21)}" font-weight="700" fill="var(--text)">${pct}%</text></svg>`;
+}
+const CHART_ID_CN=[0,111,222,333];
+function lineChart(container,o){
+  const W=Math.max(280,(container.clientWidth||640)-0),H=o.height||230;
+  const pad={l:44,r:16,t:16,b:30};
+  const iw=W-pad.l-pad.r,ih=H-pad.t-pad.b;
+  const maxY=o.maxY!=null?o.maxY:Math.max(...o.series.flatMap(s=>s.values))*1.25;
+  const labels=o.labels||[];
+  const n=o.series[0].values.length;
+  const gx=(i)=>pad.l+i/(n-1)*iw;
+  const gy=(v)=>pad.t+ih-(v/maxY)*ih;
+  let grid='',ylabs='';
+  for(let i=0;i<=4;i++){
+    const yy=pad.t+ih-ih*i/4;
+    grid+=`<line x1="${pad.l}" y1="${yy}" x2="${W-pad.r}" y2="${yy}" stroke="var(--chart-grid)" stroke-width="1"/>`;
+    const val=maxY*i/4;
+    ylabs+=`<text x="${pad.l-8}" y="${yy}" text-anchor="end" dominant-baseline="middle" font-size="10" fill="var(--chart-axis)">${o.yFmt?o.yFmt(val):Math.round(val)}</text>`;
+  }
+  let xlabs='';
+  const step=Math.max(1,Math.ceil(n/8));
+  labels.forEach((lb,i)=>{if(i%step===0)xlabs+=`<text x="${gx(i)}" y="${H-8}" text-anchor="middle" font-size="10" fill="var(--chart-axis)">${lb}</text>`});
+  let defs='',body='';
+  o.series.forEach((s,si)=>{
+    const pts=s.values.map((v,i)=>[gx(i),gy(v)]);
+    const id=`g${CHART_ID_CN[0]++}`;
+    defs+=`<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity=".22"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></linearGradient>`;
+    body+=`<path d="${smoothPath(pts)} L ${gx(n-1)} ${pad.t+ih} L ${pad.l} ${pad.t+ih} Z" fill="url(#${id})" stroke="none"/>`;
+    if(s.dash)body+=`<path d="${smoothPath(pts)}" stroke="${s.color}" stroke-width="${s.width||1.8}" fill="none" stroke-linecap="round" stroke-dasharray="4 3" opacity=".75"/>`;
+    else body+=`<path d="${smoothPath(pts)}" stroke="${s.color}" stroke-width="${s.width||1.9}" fill="none" stroke-linecap="round"/>`;
+    pts.forEach((p,i)=>{if(i%step===0||i===n-1)body+=`<circle cx="${p[0]}" cy="${p[1]}" r="${i===n-1?3:0.1}" fill="${s.color}"/>`});
+    body+=`<circle cx="${pts[n-1][0]}" cy="${pts[n-1][1]}" r="3.2" fill="${s.color}" class="lastpt"/>`;
+  });
+  container.innerHTML=`<svg width="100%" viewBox="0 0 ${W} ${H}" style="display:block;overflow:visible" class="lc-svg">
+    <defs>${defs}</defs>${grid}${ylabs}${xlabs}${body}
+    <line x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${pad.t+ih}" stroke="var(--chart-grid)"/>
+    <line x1="${pad.l}" y1="${pad.t+ih}" x2="${W-pad.r}" y2="${pad.t+ih}" stroke="var(--chart-grid)"/>
+    <rect class="hover-line" x="0" y="0" width="0" height="${H}" fill="none"/>
+    <line class="vline" x1="0" y1="${pad.t}" x2="0" y2="${pad.t+ih}" stroke="var(--primary)" stroke-width="1" opacity="0" stroke-dasharray="3 3"/>
+  </svg>`;
+  const svg=container.querySelector('svg'),vline=container.querySelector('.vline'),tip=$('#chartTip');
+  const move=e=>{
+    const rect=svg.getBoundingClientRect();
+    const scale=rect.width/W;
+    const x=(e.clientX-rect.left)/scale;
+    if(x<pad.l-8||x>W-pad.r+8){leave();return}
+    const idx=Math.max(0,Math.min(n-1,Math.round((x-pad.l)/iw*(n-1))));
+    vline.setAttribute('x1',gx(idx));vline.setAttribute('x2',gx(idx));vline.setAttribute('opacity','.55');
+    const rows=o.series.map(s=>`<div class="ct-row"><i style="background:${s.color}"></i><span>${s.name}</span><b>${s.tipFmt?s.tipFmt(s.values[idx]):s.values[idx].toFixed(1)+(o.unit||'')}</b></div>`).join('');
+    tip.innerHTML=`<div class="ct-t">${labels[idx]||''}</div>${rows}`;
+    tip.style.display='block';
+    const tw=tip.offsetWidth,th=tip.offsetHeight;
+    let tx=e.clientX+14;if(tx+tw>innerWidth-8)tx=e.clientX-tw-14;
+    tip.style.left=tx+'px';tip.style.top=Math.max(8,e.clientY-th-10)+'px';
+  };
+  const leave=()=>{vline.setAttribute('opacity','0');tip.style.display='none'};
+  container.onmousemove=move;container.onmouseleave=leave;
+}
+/* ============================================================ Router & Menu ============================================================ */
+const MENU=[
+{group:'总览',items:[{k:'dashboard',t:'概览仪表盘',ic:'grid'}]},
+{group:'计算资源',items:[{k:'nodes',t:'节点管理',ic:'server'},{k:'containers',t:'容器管理',ic:'box'},{k:'images',t:'镜像管理',ic:'layers'}]},
+{group:'存储与网络',items:[{k:'volumes',t:'数据卷管理',ic:'database'},{k:'networks',t:'网络管理',ic:'network'}]},
+{group:'可观测性',items:[{k:'monitor',t:'监控中心',ic:'activity'},{k:'audit',t:'操作审计',ic:'file'}]},
+{group:'系统',items:[{k:'settings',t:'系统设置',ic:'sliders'}]}
+];
+function buildMenu(active){
+  return MENU.map(g=>`<div class="menu-group"><div class="menu-group-title">${g.group}</div>${
+    g.items.map(i=>`<div class="mi ${i.k===active?'active':''}" data-act="nav" data-arg="${i.k}"><span class="mi-ic">${icon(i.ic,17)}</span><span class="mi-label">${i.t}</span><span class="mi-tip">${i.t}</span></div>`).join('')
+  }</div>`).join('');
+}
+function pageWrap(bc,title,sub,body,actions=''){
+  return `<div class="crumbs">${icon('grid',12)}<span class="c-link" data-act="goHome">控制台</span>${icon('chevright',11)}<span class="cur">${bc}</span></div>
+  <div class="page-head"><div><div class="page-title">${title}</div><div class="page-sub">${sub}</div></div><div class="page-actions">${actions}</div></div>${body}`;
+}
+function statusTag(st,extra=''){
+  if(st==='online')return `<span class="st-cell"><span class="status-dot g"></span>在线</span>`;
+  if(st==='offline')return `<span class="st-cell" style="color:var(--error)"><span class="status-dot r"></span>离线</span>`;
+  if(st==='running')return `<span class="st-cell" style="color:var(--success)"><span class="status-dot g"></span>运行中${extra?` <b style="color:var(--text-3);font-weight:500">· ${extra}</b>`:''}</span>`;
+  if(st==='stopped')return `<span class="st-cell" style="color:var(--text-3)"><span class="status-dot gray"></span>已停止</span>`;
+  if(st==='exited')return `<span class="st-cell" style="color:var(--error)"><span class="status-dot r"></span>异常${extra?` <b style="color:var(--text-3);font-weight:500">· ${extra}</b>`:''}</span>`;
+  return st;
+}
+function resBar(v,unit='%',w=52){
+  if(v===0)return `<span class="subtle">—</span>`;
+  const cls=v>80?'crit':v>60?'hot':'';
+  return `<span class="cbar"><span class="track"><span class="fill ${cls}" style="width:${v}%"></span></span><span class="cv">${v}${unit}</span></span>`;
+}
+
+/* ============================================================ Page: Dashboard ============================================================ */
+let DASH_RANGE='6h';
+function renderDashboard(){
+  const online=NODES.filter(n=>n.status==='online').length;
+  const running=CONTAINERS.filter(c=>c.status==='running').length;
+  const stopped=CONTAINERS.filter(c=>c.status==='stopped').length;
+  const exited=CONTAINERS.filter(c=>c.status==='exited').length;
+  const stats=[
+    {label:'在线节点',v:online,sub:`共 ${NODES.length} 台`,ic:'server',c:'#1677ff',trend:'+1 台',dir:'up',seed:11},
+    {label:'运行容器',v:running,sub:'跨 4 个节点',ic:'box',c:'#13c2c2',trend:'+2',dir:'up',seed:22},
+    {label:'停止容器',v:stopped,sub:'待处理',ic:'stop',c:'#8c8c8c',trend:'-1',dir:'down',seed:33},
+    {label:'镜像总数',v:IMAGES.length,sub:'缓存 1.68 GB',ic:'layers',c:'#722ed1',trend:'+3',dir:'up',seed:44},
+    {label:'数据卷',v:VOLUMES.length,sub:'占用 26.3 GB',ic:'database',c:'#fa8c16',trend:'持平',dir:'flat',seed:55},
+    {label:'Docker 网络',v:NETWORKS.length,sub:'自建 2 个',ic:'network',c:'#eb2f96',trend:'+1',dir:'up',seed:66}
+  ];
+  const statCards=stats.map(s=>{
+    const cls=s.dir==='up'?'up':s.dir==='down'?'down':'flat';
+    return `<div class="stat-card" style="--sc:${s.c}">
+      <div class="stat-top">
+        <div class="stat-ic">${icon(s.ic,20)}</div>
+        <div class="grow"><div class="stat-label">${s.label} · ${s.sub}</div><div class="stat-value">${s.v}</div></div>
+      </div>
+      <div class="stat-bottom"><span class="stat-trend ${cls}">${icon(s.dir==='up'?'up':s.dir==='down'?'down':'arrowr',11,2.4)}${s.trend} 较昨日</span></div>
+      <div class="stat-spark">${sparkline(seriesGen(s.seed,26,50,26),92,26,s.c)}</div>
+    </div>`}).join('');
+  const nodeRows=NODES.map(n=>`
+    <div class="node-row" data-act="nodeDetail" data-arg="${n.id}">
+      <div class="node-info">
+        <div class="n-name">${icon('server',14)}<span class="nm">${n.name}</span>${n.role?`<span class="tag gray" style="font-size:10.5px">${n.role}</span>`:''}</div>
+        <div class="n-meta"><span class="mono">${n.ip}</span><span>Docker ${n.docker}</span><span>${n.cores}C / ${n.mem}G</span>${n.status==='offline'?'<span class="tag err" style="font-size:10px;padding:0 6px">SSH 超时</span>':''}</div>
+      </div>
+      ${n.status==='online'?`<div class="ring-wrap">${ring(n.cpu,54,'#1677ff')}<span class="r-label">CPU</span></div>
+      <div class="ring-wrap">${ring(n.memu,54,'#13c2c2')}<span class="r-label">内存</span></div>`:
+      `<div class="ring-wrap off-tag">${ring(0,54,'#b9bfc7')}<span class="r-label">CPU</span></div>
+      <div class="ring-wrap off-tag">${ring(0,54,'#b9bfc7')}<span class="r-label">内存</span></div>`}
+      <div style="width:70px">${statusTag(n.status)}</div>
+      <div class="flex gap4"><span class="icon-btn" title="进入节点终端" data-act="nodeTerm" data-arg="${n.id}">${icon('terminal',15)}</span><span class="icon-btn" title="查看详情" data-act="nodeDetail" data-arg="${n.id}">${icon('arrowr',15)}</span></div>
+    </div>`).join('');
+  const opRows=AUDIT.slice(0,7).map(a=>`<tr>
+    <td><div class="flex" style="gap:8px"><span class="avatar" style="width:22px;height:22px;font-size:10.5px">${a.user[0]}</span><b>${a.user}</b></div></td>
+    <td><span class="tag ${a.type==='容器'?'info':a.type==='镜像'?'cy':a.type==='网络'?'gray':'gray'}">${a.type}</span></td>
+    <td style="max-width:230px;overflow:hidden;text-overflow:ellipsis" title="${esc(a.action)}">${esc(a.action)}</td>
+    <td>${a.result==='success'?'<span class="tag succ"><span class="tdot"></span>成功</span>':'<span class="tag err"><span class="tdot"></span>失败</span>'}</td>
+    <td class="subtle mono" style="font-size:11.5px">${a.time}</td></tr>`).join('');
+  const dash=pageWrap('概览仪表盘',`概览仪表盘`,'集群全局资源运行态一览：节点、容器、镜像、卷与网络的健康状况和实时负载。','',
+    `<span class="tag warn">${icon('alertc',12,2.2)}dev-node-02 离线超过 24 小时</span><button class="btn btn-default btn-sm" data-act="goAudit">${icon('file',13)}审计日志</button>`);
+  $('#content').innerHTML=`${dash}
+    <div class="dash-stats">${statCards}</div>
+    <div class="dash-two">
+      <div class="card"><div class="card-head"><div class="ct">${icon('server',16)}节点资源状态<span class="sub">在线 ${online}/${NODES.length}</span></div>
+        <div class="flex"><span class="link" style="font-size:12.5px" data-act="nav" data-arg="nodes">管理节点${icon('arrowr',11,2.2)}</span></div></div>
+        <div class="card-body" style="padding:6px 20px">${nodeRows}</div></div>
+      <div class="card"><div class="card-head"><div class="ct">${icon('file',16)}最近操作记录<span class="sub">近 24 小时</span></div>
+        <div class="flex"><span class="link" style="font-size:12.5px" data-act="nav" data-arg="audit">全部日志${icon('arrowr',11,2.2)}</span></div></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>操作人</th><th>类型</th><th>操作内容</th><th>结果</th><th>时间</th></tr></thead><tbody>${opRows}</tbody></table></div></div>
+    </div>
+    <div class="card"><div class="card-head"><div class="ct">${icon('activity',16)}全局资源负载<span class="sub">全部在线节点聚合</span></div>
+      <div class="seg" id="dashSeg">
+        <span class="si ${DASH_RANGE==='1h'?'on':''}" data-act="dashRange" data-arg="1h">近 1 小时</span>
+        <span class="si ${DASH_RANGE==='6h'?'on':''}" data-act="dashRange" data-arg="6h">近 6 小时</span>
+        <span class="si ${DASH_RANGE==='24h'?'on':''}" data-act="dashRange" data-arg="24h">近 24 小时</span>
+      </div></div>
+      <div class="card-body"><div class="chart-legend" style="justify-content:flex-end;margin-bottom:6px">
+        <span class="lg" style="color:#1677ff"><i></i>CPU 使用率</span><span class="lg" style="color:#13c2c2"><i></i>内存使用率</span></div>
+        <div id="dashChart" class="chart-box" style="height:236px"></div></div></div>
+    <div class="footer-note"><span>DockOps · 企业容器管理平台</span><span>数据更新于 2026-11-25 10:00 · 轮询周期 15s</span></div>`;
+  drawDashChart();
+}
+function drawDashChart(){
+  const cfg={ '1h':[12,5], '6h':[24,15], '24h':[48,30] }[DASH_RANGE];
+  const el=$('#dashChart');if(!el)return;
+  lineChart(el,{labels:timeLabels(cfg[0],cfg[1]),height:236,unit:'%',
+    series:[{name:'CPU',color:'#1677ff',values:seriesGen(101,cfg[0],52,8)},
+    {name:'内存',color:'#13c2c2',values:seriesGen(202,cfg[0],64,6)}]});
+}
+Object.assign(ACTIONS,{
+  goHome(){location.hash='#/dashboard'},
+  goAudit(){location.hash='#/audit'},
+  dashRange(a){DASH_RANGE=a;$$('.seg .si').forEach(s=>s.classList.toggle('on',s.dataset.arg===a));drawDashChart()}
+});
+
+/* ============================================================ Page: Nodes ============================================================ */
+const NS={kw:'',ip:'',status:'',page:1,sel:new Set()};
+function renderNodes(){
+  const rows=NODES.filter(n=>(!NS.kw||n.name.includes(NS.kw))&&(!NS.ip||n.ip.includes(NS.ip))&&(!NS.status||n.status===NS.status));
+  const trs=rows.map(n=>`<tr class="${NS.sel.has(n.id)?'sel-row':''}">
+    <td><span class="cbx ${NS.sel.has(n.id)?'on':''}" data-act="rowSel" data-arg="NS:${n.id}"></span></td>
+    <td><div class="cell-main">${icon('server',14)}${n.name}</div><div class="cell-sub">${n.role}</div></td>
+    <td class="mono" style="font-size:12.5px">${n.ip}</td>
+    <td><span class="tag info" style="font-size:11px">v${n.docker}</span></td>
+    <td>${n.os}</td>
+    <td>${n.cores} 核</td><td>${n.mem} GB</td>
+    <td>${statusTag(n.status)}</td>
+    <td class="subtle mono" style="font-size:12px">${n.created}</td>
+    <td class="sticky-col"><div class="ops">
+      <span class="op" data-act="nodeDetail" data-arg="${n.id}">详情</span>
+      <span class="op" data-act="nodeTest" data-arg="${n.id}">连接测试</span>
+      <span class="op" data-act="nodeEdit" data-arg="${n.id}">编辑</span>
+      <span class="op dg" data-act="nodeDel" data-arg="${n.id}">删除</span></div></td></tr>`).join('');
+  const body=pageWrap('节点管理','节点管理','统一纳管多台 Docker 主机：认证接入、健康巡检与资源视图。',
+  `<div class="filter-bar">
+    <div class="filter-item"><span class="fl">节点名称</span><input class="input input-s" id="nsKw" placeholder="输入节点名称" value="${NS.kw}"></div>
+    <div class="filter-item"><span class="fl">主机 IP</span><input class="input input-s" id="nsIp" placeholder="如 192.168.1.101" value="${NS.ip}"></div>
+    <div class="filter-item"><span class="fl">状态</span>${selHTML([{v:'',t:'全部状态'},{v:'online',t:'在线'},{v:'offline',t:'离线'}],'全部状态',NS.status)}</div>
+    <button class="btn btn-primary" data-act="nsQuery">${icon('search',14)}查询</button>
+    <button class="btn btn-default" data-act="nsReset">重置</button>
+    <div class="filter-spacer"></div>
+    <button class="btn btn-default" data-act="nsBatchMenu">${icon('more',14)}批量操作</button>
+    <button class="btn btn-primary" data-act="nodeAdd">${icon('plus',14)}新增节点</button>
+  </div>
+  <div class="card">
+    <div class="tbl-toolbar"><div class="flex"><span class="subtle">Docker 主机节点</span><span class="tb-count">${rows.length} 条</span></div>
+    ${NS.sel.size?`<span class="batch-tag">${icon('check',13,2.4)}已选 ${NS.sel.size} 项<span class="x" data-act="nsClearSel">${icon('x',12,2.4)}</span></span>`:''}
+    <div class="grow"></div>
+    <button class="btn btn-default btn-sm" data-act="refresh" data-tip="nodes">${icon('refresh',13)}刷新</button></div>
+    <div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th style="width:36px"><span class="cbx ${rows.length&&rows.every(r=>NS.sel.has(r.id))?'on':''}" data-act="nsSelAll"></span></th>
+      <th>节点名称</th><th>主机 IP</th><th>Docker 版本</th><th>操作系统</th><th>CPU</th><th>内存</th><th>状态</th><th>创建时间</th><th class="sticky-col" style="width:220px">操作</th></tr></thead>
+      <tbody>${trs||`<tr><td colspan="10">${emptyHTML('暂无符合条件的节点','尝试调整筛选条件，或点击右上角「新增节点」接入主机',`<button class="btn btn-primary" data-act="nodeAdd">${icon('plus',14)}新增节点</button>`)}</td></tr>`}</tbody></table></div>
+    ${pgnHTML(rows.length,NS.page,Math.max(1,Math.ceil(rows.length/10)))}
+  </div>`);
+  $('#content').innerHTML=body;
+  bindNS();
+}
+function bindNS(){
+  initSelects();
+  const s=$('.filter-bar .select');
+  if(s&&!s._bound){s._bound=1;s.addEventListener('selchange',e=>{NS.status=e.detail;NS.page=1;renderNodes()})}
+  $('#nsKw')&&($('#nsKw').oninput=e=>{NS.kw=e.target.value.trim();NS.page=1;clearTimeout(NS._t);NS._t=setTimeout(renderNodes,220)});
+  $('#nsIp')&&($('#nsIp').oninput=e=>{NS.ip=e.target.value.trim();NS.page=1;clearTimeout(NS._t2);NS._t2=setTimeout(renderNodes,220)});
+}
+Object.assign(ACTIONS,{
+  nsQuery(){renderNodes();toast('info','查询完成',`匹配到 ${NODES.filter(n=>(!NS.kw||n.name.includes(NS.kw))&&(!NS.ip||n.ip.includes(NS.ip))&&(!NS.status||n.status===NS.status)).length} 台节点`)},
+  nsReset(){NS.kw='';NS.ip='';NS.status='';NS.page=1;renderNodes()},
+  nsSelAll(){const rows=NODES.filter(n=>(!NS.kw||n.name.includes(NS.kw))&&(!NS.ip||n.ip.includes(NS.ip))&&(!NS.status||n.status===NS.status));
+    const all=rows.every(r=>NS.sel.has(r.id));rows.forEach(r=>all?NS.sel.delete(r.id):NS.sel.add(r.id));renderNodes()},
+  nsClearSel(){NS.sel.clear();renderNodes()},
+  rowSel(a){const[scope,id]=a.split(':');NS.sel.has(id)?NS.sel.delete(id):NS.sel.add(id);renderNodes()},
+  nsBatchMenu(){toast('info','批量操作',`已对 ${NS.sel.size} 台选中节点执行批量操作（原型演示）`)},
+  nodeTest(id){
+    const n=NODES.find(x=>x.id===id);
+    const el=document.querySelector(`[data-act="nodeTest"][data-arg="${id}"]`);
+    if(el){el.innerHTML=`<span class="spin" style="border-color:rgba(22,119,255,.3);border-top-color:#1677ff"></span> 测试中`;}
+    setTimeout(()=>{
+      if(n.status==='online'){toast('success','连接成功',`节点 ${n.name} SSH 端口 22 可达，Docker ${n.docker} 正常响应。`)}
+      else{toast('error','连接失败',`节点 ${n.name} SSH 连接超时（22 端口无响应），请检查主机网络与 sshd 服务。`)}
+      if(el)el.innerHTML='连接测试';
+    },1400);
+  },
+  nodeDel(id){
+    const n=NODES.find(x=>x.id===id);
+    confirmDialog({title:'删除节点',danger:true,okText:'确认删除',
+      content:`确定要移除节点 <b>${n.name}（${n.ip}）</b> 吗？<br><span style="font-size:12px;color:var(--text-3)">该节点上的 ${n.containers} 个容器记录将从平台移除，宿主机数据不会删除。</span>`,
+      onOk(){const i=NODES.indexOf(n);NODES.splice(i,1);renderNodes();toast('success','节点已删除',`${n.name} 已从节点列表移除。`)}});
+  },
+  nodeEdit(id){openNodeDrawer(NODES.find(x=>x.id===id))},
+  nodeAdd(){openNodeDrawer(null)}
+});
+function openNodeDrawer(node){
+  const isEdit=!!node;
+  openDrawer({title:isEdit?`编辑节点 · ${node.name}`:'新增 Docker 节点',sub:isEdit?'修改主机连接信息':'通过 SSH 接入一台新的 Docker 主机',
+    content:`
+    <div class="form-item req"><label class="f-label">节点名称</label><input class="input" id="ndName" placeholder="如 prod-node-03" value="${node?esc(node.name):''}"><div class="f-err">${icon('alertc',11,2.2)}请输入节点名称（2-32 字符）</div></div>
+    <div class="row-flex">
+      <div class="form-item req"><label class="f-label">主机地址</label><input class="input" id="ndHost" placeholder="IP 或域名" value="${node?esc(node.ip):''}"><div class="f-err">${icon('alertc',11,2.2)}请输入合法的主机地址</div></div>
+      <div class="form-item"><label class="f-label">SSH 端口</label><input class="input" id="ndPort" placeholder="22" value="${node?'22':'22'}"></div>
+    </div>
+    <div class="form-item req"><label class="f-label">SSH 认证方式</label>
+      ${selHTML([{v:'password',t:'密码认证'},{v:'key',t:'密钥认证'}],'密码认证','password')}
+      <div class="f-help mt8" id="ndAuthHint">默认使用密码认证，密钥文件应预先部署在节点上。</div></div>
+    <div class="form-item" id="ndPwdBox"><label class="f-label">登录密码</label><input class="input" id="ndPwd" type="password" placeholder="输入 SSH 登录密码"><div class="f-err">${icon('alertc',11,2.2)}密码不能为空</div></div>
+    <div class="form-item" id="ndKeyBox" style="display:none"><label class="f-label">私钥文件路径</label><input class="input mono" id="ndKey" placeholder="~/.ssh/id_rsa" value="${node&&node.auth==='key'?'~/.ssh/id_ed25519':'~/.ssh/id_ed25519'}"><div class="f-help mt8">平台将使用该密钥建立 SSH 隧道并安装 Docker 代理。</div></div>
+    <div class="form-item"><label class="f-label">备注</label><textarea class="textarea" id="ndNote" placeholder="填写节点用途、负责人等">${node?esc(node.role||''):''}</textarea></div>
+    <div class="warn-strip" style="margin-top:4px;margin-bottom:0">${icon('infoc',14,1.8)}<span>接入后平台将在该节点部署只读采集代理（约 12MB），用于监控与日志上报。</span></div>`,
+    footer:`<span class="fl">约需 5-15 秒完成接入</span><button class="btn btn-default" data-ndCancel>取消</button><button class="btn btn-primary" id="ndSubmit" data-ndSubmit>${isEdit?'保存修改':'测试并接入'}</button>`,
+    onMount(w){
+      const sel=w.querySelector('.select');
+      const pwdBox=w.querySelector('#ndPwdBox'),keyBox=w.querySelector('#ndKeyBox');
+      sel.addEventListener('selchange',e=>{
+        const key=e.detail==='key';pwdBox.style.display=key?'none':'';keyBox.style.display=key?'':'none';
+      });
+      w.querySelector('[data-ndCancel]').onclick=()=>w._close();
+      w.querySelector('[data-ndSubmit]').onclick=e=>{
+        const name=w.querySelector('#ndName'),host=w.querySelector('#ndHost'),errs=[];
+        let ok=true;
+        [[name,!!name.value.trim()],[host,/^(\d{1,3}\.){3}\d{1,3}$|^[\w.-]+\.[a-z]{2,}$/i.test(host.value.trim())]].forEach(([el,valid])=>{
+          el.classList.toggle('err',!valid);el.parentElement.querySelector('.f-err').classList.toggle('show',!valid);if(!valid)ok=false;
+        });
+        if(!ok){toast('warning','表单校验未通过','请检查红色标注的必填项。');return}
+        btnLoading(e.target,1600,()=>{
+          w._close();
+          if(!isEdit){
+            NODES.unshift({id:'n'+Date.now(),name:name.value,ip:host.value,docker:'26.1.4',os:'Ubuntu 22.04 LTS',cores:8,mem:32,status:'online',created:'2026-11-25 10:00',cpu:9,memu:14,disk:8,role:'新接入 · 待分组',containers:0});
+            toast('success','节点接入成功',`节点 ${name.value}（${host.value}）已完成代理部署并纳入管理。`);
+          }else{
+            node.name=name.value;node.ip=host.value;
+            toast('success','节点信息已更新',`节点 ${node.name} 的连接配置已保存。`);
+          }
+          if(location.hash==='#/nodes')renderNodes();
+        });
+      };
+    }});
+}
+function openNodeDetail(id){
+  const n=NODES.find(x=>x.id===id);
+  if(!n)return;
+  const tabs=[
+    {k:'base',t:'基础信息'},
+    {k:'res',t:'资源监控'},
+    {k:'conts',t:'节点容器 <t-badge>'},
+  ];
+  const on=n.status==='online';
+  const m=openModal({title:`${icon('server',17)}节点详情 · ${n.name}`,sub:`${n.ip} · Docker ${n.docker}`,width:'780px',cls:'lg',
+    content:`<div class="tabs" style="margin-bottom:18px">${tabs.map((t,i)=>`<span class="t-item ${i===0?'on':''}" data-ndtab="${t.k}">${t.t.replace('<t-badge>',`<span class="t-badge">${CONTAINERS.filter(c=>c.node===n.name).length}</span>`)}</span>`).join('')}</div>
+    <div class="tab-panel" id="ndPanel"></div>`,
+    footer:`<span class="fl">纳管于 ${n.created}</span><button class="btn btn-default" data-ndT2>${icon('terminal',14)}进入终端</button><button class="btn btn-default" data-ndTest>连接测试</button><button class="btn btn-primary" data-ndClose>关闭</button>`,
+    onMount(w){
+      const panel=w.querySelector('#ndPanel');
+      const renderTab=k=>{
+        if(k==='base'){
+          panel.innerHTML=`<div class="dlist">
+            <div class="dl-item"><span class="dk">主机 IP</span><span class="dv mono">${n.ip}</span></div>
+            <div class="dl-item"><span class="dk">SSH 端口</span><span class="dv mono">22</span></div>
+            <div class="dl-item"><span class="dk">操作系统</span><span class="dv">${n.os}</span></div>
+            <div class="dl-item"><span class="dk">Docker 版本</span><span class="dv">v${n.docker} · API 1.45</span></div>
+            <div class="dl-item"><span class="dk">CPU / 内存</span><span class="dv">${n.cores} 核 / ${n.mem} GB</span></div>
+            <div class="dl-item"><span class="dk">角色</span><span class="dv">${n.role}</span></div>
+            <div class="dl-item"><span class="dk">运行容器</span><span class="dv">${n.containers} 个（${CONTAINERS.filter(c=>c.node===n.name&&c.status==='running').length} 运行中）</span></div>
+            <div class="dl-item"><span class="dk">代理版本</span><span class="dv mono">dockops-agent v2.4.1</span></div>
+            <div class="dl-item"><span class="dk">节点状态</span><span class="dv">${statusTag(n.status)}${on?` <span class="tag succ">心跳 3s 前</span>`:''}</span></div>
+            <div class="dl-item"><span class="dk">磁盘使用</span><span class="dv">${resBar(n.disk)}</span></div></div>`;
+        }else if(k==='res'){
+          if(!on){panel.innerHTML=emptyHTML('节点离线，无法采集监控数据','离线节点不产生指标，恢复连接后自动补全。');return}
+          panel.innerHTML=`<div class="grid-2">
+            <div class="card" style="padding:14px 16px"><div class="flexb mb12"><b style="font-size:13px">CPU 使用率</b><span class="subtle">近 6 小时</span></div><div class="chart-box ndc" style="height:150px" data-cc="#1677ff" data-seed="901"></div></div>
+            <div class="card" style="padding:14px 16px"><div class="flexb mb12"><b style="font-size:13px">内存使用率</b><span class="subtle">近 6 小时</span></div><div class="chart-box ndc" style="height:150px" data-cc="#13c2c2" data-seed="902"></div></div>
+            <div class="card" style="padding:14px 16px"><div class="flexb mb12"><b style="font-size:13px">磁盘 IO</b><span class="subtle">MB/s</span></div><div class="chart-box ndc" style="height:150px" data-cc="#fa8c16" data-seed="903" data-max="120"></div></div>
+            <div class="card" style="padding:14px 16px"><div class="flexb mb12"><b style="font-size:13px">网络流量</b><span class="subtle">Mbps</span></div><div class="chart-box ndc" style="height:150px" data-cc="#722ed1" data-seed="904" data-max="500"></div></div></div>`;
+          panel.querySelectorAll('.ndc').forEach((el,i)=>{
+            const isPct=i<2,max=el.dataset.max?+el.dataset.max:100;
+            lineChart(el,{labels:timeLabels(24,15),height:150,maxY:isPct?100:max,
+              yFmt:isPct?Math.round:(v=>Math.round(v)),
+              series:[{name:isPct?'使用率':'流量',color:el.dataset.cc,values:seriesGen(+el.dataset.seed,24,isPct?60:240,isPct?10:120,2,isPct?96:max-8)}]});
+          });
+        }else{
+          const cs=CONTAINERS.filter(c=>c.node===n.name);
+          panel.innerHTML=cs.length?`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>容器名称</th><th>镜像</th><th>状态</th><th>CPU</th><th>内存</th><th>创建时间</th><th style="width:120px">操作</th></tr></thead><tbody>
+          ${cs.map(c=>`<tr><td><div class="cell-main">${icon('box',13)}${c.name}</div><div class="cell-sub mono">${c.id.slice(0,12)}</div></td><td class="mono" style="font-size:12px">${c.image}</td><td>${statusTag(c.status,c.uptime)}</td><td>${resBar(c.cpu)}</td><td>${c.mem?c.mem+' MB':'—'}</td><td class="subtle mono" style="font-size:11.5px">${c.created}</td><td><div class="ops"><span class="op" data-act="contDetail" data-arg="${c.id}">详情</span><span class="op" data-act="contLogs" data-arg="${c.id}">日志</span><span class="op" data-act="contTerm" data-arg="${c.id}">终端</span></div></td></tr>`).join('')}</tbody></table></div>`:emptyHTML('该节点暂无容器','可从「容器管理」页面向此节点部署新容器。');
+        }
+      };
+      renderTab('base');
+      w.querySelectorAll('[data-ndtab]').forEach(t=>t.onclick=()=>{
+        w.querySelectorAll('[data-ndtab]').forEach(x=>x.classList.toggle('on',x===t));renderTab(t.dataset.ndtab);
+      });
+      w.querySelector('[data-ndClose]').onclick=()=>w._close();
+      w.querySelector('[data-ndT2]').onclick=()=>{w._close();openNodeTerm(n)};
+      w.querySelector('[data-ndTest]').onclick=e=>{btnLoading(e.target,1400,()=>{on?toast('success','连接成功',`${n.name} SSH 可达，Docker 正常。`):toast('error','连接失败',`${n.name} SSH 超时。`)})};
+    }});
+}
+function openNodeTerm(n){
+  openModal({title:`${icon('terminal',17)}节点终端 · ${n.name}`,sub:n.ip,width:'760px',cls:'lg',
+    content:`<div class="term"><div class="term-bar"><div class="dots"><i></i><i></i><i></i></div><span class="t-title">ssh ops@${n.ip}</span><span class="t-badge">bash</span></div><div class="term-out" id="termOut"></div><div class="term-in"><span class="p">ops@${n.name}:~$</span><input id="termIn" placeholder="输入命令后回车（help 查看可用命令）" autocomplete="off"><span class="cursor" style="width:0"></span></div></div>`,
+    footer:`<span class="fl">原型演示：命令为模拟回显，不执行真实操作</span><button class="btn btn-primary" data-nt-close>关闭终端</button>`,
+    onMount(w){
+      const out=w.querySelector('#termOut'),input=w.querySelector('#termIn');
+      const hist=[];
+      const p=`ops@${n.name}:~$`;
+      const write=(txt,cls)=>{const d=document.createElement('div');d.className='ln '+(cls||'');d.innerHTML=txt;out.appendChild(d);out.scrollTop=out.scrollHeight};
+      write(`DockOps Web Terminal · 连接至 ${n.name}（${n.ip}）`,'c-ok');
+      write(`Last login: Mon Nov 24 18:42:09 2026 from 192.168.1.50`,'c-dim');
+      write(`\u00a0`);
+      input.addEventListener('keydown',e=>{
+        if(e.key==='Enter'){
+          const cmd=input.value.trim();input.value='';
+          if(!cmd)return;
+          write(`<span style="color:#7ee787">${p}</span> <span style="color:#e6edf3">${esc(cmd)}</span>`);
+          if(cmd==='clear'){out.innerHTML='';return}
+          if(cmd==='exit'){w._close();toast('info','终端已关闭',`${n.name} 的会话已断开。`);return}
+          const resp=TERM_CMDS[cmd];
+          if(resp){write(esc(resp),cmd.includes('docker')?'c-ok':'')}
+          else if(/^echo /.test(cmd)){write(esc(cmd.slice(5)))}
+          else if(cmd.startsWith('docker ')){write(`docker: '${esc(cmd.split(' ')[1])}' is not a docker command.\nSee 'docker --help'`,'c-err')}
+          else{write(`bash: ${esc(cmd)}: command not found`,'c-err')}
+        }
+      });
+      setTimeout(()=>input.focus(),150);
+      w.querySelector('[data-nt-close]').onclick=()=>w._close();
+    }});
+}
+/* ============================================================ Page: Containers ============================================================ */
+const CS={kw:'',node:'',status:'',page:1,perPage:8,sel:new Set()};
+function csFiltered(){
+  return CONTAINERS.filter(c=>(!CS.kw||c.name.toLowerCase().includes(CS.kw.toLowerCase())||c.id.includes(CS.kw))&&(!CS.node||c.node===CS.node)&&(!CS.status||c.status===CS.status));
+}
+function renderContainers(){
+  const all=csFiltered();
+  const pages=Math.max(1,Math.ceil(all.length/CS.perPage));
+  if(CS.page>pages)CS.page=pages;
+  const rows=all.slice((CS.page-1)*CS.perPage,CS.page*CS.perPage);
+  const trs=rows.map(c=>{
+    const run=c.status==='running';
+    return `<tr class="${CS.sel.has(c.id)?'sel-row':''}">
+    <td><span class="cbx ${CS.sel.has(c.id)?'on':''}" data-act="csSel" data-arg="${c.id}"></span></td>
+    <td><div class="cell-main">${icon('box',14)}${c.name}</div><div class="cell-sub mono">${c.id.slice(0,12)}</div></td>
+    <td>${c.node}</td>
+    <td class="mono" style="font-size:12px">${c.image}</td>
+    <td class="mono" style="font-size:11.5px;color:var(--text-2);max-width:190px;overflow:hidden;text-overflow:ellipsis">${c.ports}</td>
+    <td>${statusTag(c.status,c.status==='exited'?c.exitCode:c.uptime)}</td>
+    <td>${resBar(c.cpu)}</td>
+    <td style="font-variant-numeric:tabular-nums">${c.mem?c.mem+' MB':'—'}</td>
+    <td class="subtle mono" style="font-size:11.5px">${c.created}</td>
+    <td class="sticky-col"><div class="ops">
+      <span class="icon-btn ${run?'':'success'}" title="${run?'停止容器':'启动容器'}" data-act="contToggle" data-arg="${c.id}">${icon(run?'stop':'play',14)}</span>
+      <span class="icon-btn" title="重启容器" data-act="contRestart" data-arg="${c.id}">${icon('refresh',14)}</span>
+      <span class="icon-btn" title="查看日志" data-act="contLogs" data-arg="${c.id}">${icon('file',14)}</span>
+      <span class="icon-btn" title="终端连接" data-act="contTerm" data-arg="${c.id}">${icon('terminal',14)}</span>
+      <span class="icon-btn" title="容器详情" data-act="contDetail" data-arg="${c.id}">${icon('eye',14)}</span>
+      <span class="icon-btn danger" title="删除容器" data-act="contDel" data-arg="${c.id}">${icon('trash',14)}</span>
+    </div></td></tr>`}).join('');
+  const btnDis=CS.sel.size?'':'disabled';
+  $('#content').innerHTML=pageWrap('容器管理','容器管理','容器全生命周期管理：部署、启停、日志、终端与资源占用。',
+  `<div class="filter-bar">
+    <div class="filter-item"><span class="fl">容器名称</span><input class="input input-s" id="csKw" placeholder="名称或容器 ID" value="${CS.kw}"></div>
+    <div class="filter-item"><span class="fl">所属节点</span>${selHTML(OPT_NODES_ALL,'全部节点',CS.node)}</div>
+    <div class="filter-item"><span class="fl">状态</span>${selHTML(OPT_STATUS_C,'全部状态',CS.status)}</div>
+    <button class="btn btn-primary" data-act="csQuery">${icon('search',14)}查询</button>
+    <button class="btn btn-default" data-act="csReset">重置</button>
+    <div class="filter-spacer"></div>
+    <button class="btn btn-default" data-act="exportCsv">${icon('download',14)}导出</button>
+    <button class="btn btn-danger" ${btnDis} data-act="csBatchDel">${icon('trash',14)}批量删除</button>
+    <button class="btn btn-default" ${btnDis} data-act="csBatchStop">${icon('stop',14)}批量停止</button>
+    <button class="btn btn-default" ${btnDis} data-act="csBatchStart">${icon('play',14)}批量启动</button>
+    <button class="btn btn-primary" data-act="contCreate">${icon('plus',14)}创建容器</button>
+  </div>
+  <div class="card">
+    <div class="tbl-toolbar">
+      <div class="flex"><span class="subtle">容器列表</span><span class="tb-count">${all.length} 个容器 · 运行中 ${CONTAINERS.filter(c=>c.status==='running').length}</span></div>
+      ${CS.sel.size?`<span class="batch-tag">${icon('check',13,2.4)}已选 ${CS.sel.size} 个容器<span class="x" data-act="csClearSel">${icon('x',12,2.4)}</span></span>`:''}
+      <div class="grow"></div>
+      <span class="subtle" style="font-size:11.5px">${icon('alertc',11,2)} 状态图例：运行中 / 已停止 / 异常(Exit≠0)</span>
+    </div>
+    <div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th style="width:36px"><span class="cbx ${rows.length&&rows.every(r=>CS.sel.has(r.id))?'on':''}" data-act="csSelAll"></span></th>
+      <th>容器名称</th><th>所属节点</th><th>镜像</th><th>端口映射</th><th>状态</th><th>CPU 占用</th><th>内存</th>      <th>创建时间</th><th class="sticky-col" style="width:196px">操作</th></tr></thead>
+      <tbody>${trs||`<tr><td colspan="10">${emptyHTML('暂无符合条件的容器','调整筛选条件，或点击「创建容器」部署新实例',`<button class="btn btn-primary" data-act="contCreate">${icon('plus',14)}创建容器</button>`)}</td></tr>`}</tbody></table></div>
+      ${pgnHTML(all.length,CS.page,pages)}
+  </div>`);
+  const s=$('.filter-bar .select');
+  if(s&&!s._bound){s._bound=1;s.addEventListener('selchange',e=>{CS.node=e.detail;CS.page=1;renderContainers()})}
+  const s2=$$('.filter-bar .select')[1];
+  if(s2&&!s2._bound){s2._bound=1;s2.addEventListener('selchange',e=>{CS.status=e.detail;CS.page=1;renderContainers()})}
+  $('#csKw')&&($('#csKw').oninput=e=>{CS.kw=e.target.value.trim();CS.page=1;clearTimeout(CS._t);CS._t=setTimeout(renderContainers,240)});
+}
+Object.assign(ACTIONS,{
+  csQuery(){CS.page=1;renderContainers();toast('info','查询完成',`匹配到 ${csFiltered().length} 个容器。`)},
+  csReset(){CS.kw='';CS.node='';CS.status='';CS.page=1;renderContainers()},
+  csSel(a){CS.sel.has(a)?CS.sel.delete(a):CS.sel.add(a);renderContainers()},
+  csSelAll(){const rows=csFiltered().slice((CS.page-1)*CS.perPage,CS.page*CS.perPage);
+    const all=rows.every(r=>CS.sel.has(r.id));rows.forEach(r=>all?CS.sel.delete(r.id):CS.sel.add(r.id));renderContainers()},
+  csClearSel(){CS.sel.clear();renderContainers()},
+  csBatchStart(){const n=CS.sel.size;toast('success','批量启动完成',`${n} 个容器已进入启动流程：${[...CS.sel].join('、').slice(0,40)}…`);CS.sel.clear();renderContainers()},
+  csBatchStop(){const n=CS.sel.size;toast('success','批量停止完成',`已向 ${n} 个容器发送 SIGTERM，宽限期 10s。`);CS.sel.clear();renderContainers()},
+  csBatchDel(){const n=CS.sel.size;
+    confirmDialog({title:'批量删除容器',danger:true,okText:'删除 '+n+' 个',
+      content:`确认删除已选中的 <b>${n}</b> 个容器？<br><span style="font-size:12px;color:var(--text-3)">停止状态的容器将连同其可写层一并删除，数据卷默认保留。</span>`,
+      onOk(){toast('success','批量删除完成',`${n} 个容器及其可写层已删除。`);CS.sel.clear();renderContainers()}})},
+  exportCsv(){
+    const head='容器名称,容器ID,节点,镜像,端口,状态,CPU%,内存MB,创建时间';
+    const body=csFiltered().map(c=>[c.name,c.id.slice(0,12),c.node,c.image,c.ports.replace(/,/g,';'),c.status,c.cpu,c.mem,c.created].join(',')).join('\n');
+    const blob=new Blob(['\ufeff'+head+'\n'+body],{type:'text/csv'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='containers-2026-11-25.csv';a.click();
+    toast('success','导出成功',`已导出 ${csFiltered().length} 条容器记录（CSV）。`);
+  },
+  contToggle(id){
+    const c=CONTAINERS.find(x=>x.id===id);if(!c)return;
+    const el=document.querySelector(`[data-act="contToggle"][data-arg="${id}"]`);
+    if(el){el.innerHTML=`<span class="spin" style="border-color:rgba(22,119,255,.3);border-top-color:#1677ff"></span>`}
+    setTimeout(()=>{
+      if(c.status==='running'){c.status='stopped';c.cpu=0;c.mem=0;c.uptime='—';toast('warning','容器已停止',`${c.name} 已收到 SIGTERM 并退出。`)}
+      else{c.status='running';c.cpu=1.2;c.mem=42.6;c.uptime='刚刚';toast('success','容器已启动',`${c.name} 正在 ${c.node} 上运行。`)}
+      renderContainers();
+    },900);
+  },
+  contRestart(id){
+    const c=CONTAINERS.find(x=>x.id===id);const el=document.querySelector(`[data-act="contRestart"][data-arg="${id}"]`);
+    if(el){el.innerHTML=`<span class="spin" style="border-color:rgba(22,119,255,.3);border-top-color:#1677ff"></span>`}
+    setTimeout(()=>{toast('success','重启完成',`${c.name} 已重启，退出码 0，耗时 2.3s。`);renderContainers()},1400);
+  },
+  contDel(id){
+    const c=CONTAINERS.find(x=>x.id===id);
+    confirmDialog({title:'删除容器',danger:true,okText:'删除容器',
+      content:`确认删除容器 <b>${c.name}</b>（${c.id.slice(0,12)}）？<br><span style="font-size:12px;color:var(--text-3)">该操作不可撤销，容器可写层将被清除。</span>`,
+      onOk(){const i=CONTAINERS.indexOf(c);CONTAINERS.splice(i,1);toast('success','容器已删除',`${c.name} 及其可写层已删除。`);renderContainers()}});
+  },
+  contCreate(){openCreateContainer()},
+  contDetail(id){openContainerDetail(CONTAINERS.find(x=>x.id===id))},
+  contLogs(id){openLogs(CONTAINERS.find(x=>x.id===id))},
+  contTerm(id){openContTerm(CONTAINERS.find(x=>x.id===id))},
+});
+/* ---- Create Container Wizard ---- */
+function openCreateContainer(prefImage=''){
+  let step=1;const STEPS=['基础配置','高级配置','挂载配置','网络配置'];
+  const stepsHTML=()=>`<div class="steps">${STEPS.map((s,i)=>{
+    const n=i+1,st=n<step?'done':n===step?'on':'';
+    return `<div class="step ${st}"><span class="s-dot">${n<step?icon('check',13,2.6):n}</span><div><div class="s-txt">${s}</div><div class="s-sub">${['选择节点与镜像','端口、环境变量与策略','数据卷与绑定挂载','容器网络接入'][i]}</div></div></div>${i<3?'<div class="step-line"></div>':''}`
+  }).join('')}</div>`;
+  const imageOpts=IMAGES.map(im=>({v:im.name+':'+im.tag,t:im.name+':'+im.tag}));
+  const netOpts=NETWORKS.filter(n=>n.driver==='bridge').map(n=>({v:n.name,t:n.name}));
+  const portRow=(hp='',cp='',proto='tcp')=>`<div class="kv-row">
+    <input class="input" placeholder="宿主端口，如 8080" value="${hp}"><span class="subtle">→</span>
+    <input class="input" placeholder="容器端口，如 80" value="${cp}">
+    <div class="select" style="width:88px">${''}</div>
+    <span class="icon-btn x" title="移除">${icon('x',13)}</span></div>`;
+  const panelHTML=k=>{
+    if(k===1)return `
+    <div class="row-flex">
+      <div class="form-item req"><label class="f-label">目标节点</label>${selHTML(OPT_NODES,'选择部署节点','','w-node')}<div class="f-err">请选择目标节点</div></div>
+      <div class="form-item req"><label class="f-label">容器名称</label><input class="input" id="w-name" placeholder="如 api-gateway-01"><div class="f-err">名称必填，仅支持小写字母、数字与 -_</div></div>
+    </div>
+    <div class="form-item req"><label class="f-label">选择镜像</label>${selHTML(imageOpts,'选择镜像（含标签）',prefImage||'','w-image')}<div class="f-err">请选择要运行的镜像</div>
+      <div class="f-help mt8">镜像将从节点本地缓存或默认仓库拉取（若不存在）。</div></div>
+    <div class="form-item"><label class="f-label">容器主机名</label><input class="input" id="w-host" placeholder="默认与容器名称一致"></div>
+    <div class="form-sec-title">运行摘要</div>
+    <div class="dlist full">
+      <div class="dl-item"><span class="dk">默认网络</span><span class="dv">bridge（可后续步骤更改）</span></div>
+      <div class="dl-item"><span class="dk">默认重启策略</span><span class="dv">no（可后续步骤更改）</span></div></div>`;
+    if(k===2)return `
+    <div class="form-sec-title">端口映射</div>
+    <div id="w-ports"><div class="kv-row">
+      <input class="input" placeholder="宿主端口" value="8080"><span class="subtle">→</span>
+      <input class="input" placeholder="容器端口" value="80">
+      <div style="width:86px">${selHTML([{v:'tcp',t:'TCP'},{v:'udp',t:'UDP'}],'','tcp')}</div>
+      <span class="icon-btn x" title="移除">${icon('x',13)}</span></div></div>
+    <span class="kv-add" data-act="wAddPort">${icon('plus',13)}添加端口映射</span>
+    <div class="form-sec-title mt16">环境变量</div>
+    <div id="w-envs"><div class="kv-row"><input class="input mono" placeholder="KEY，如 TZ" value="TZ"><input class="input mono" placeholder="VALUE，如 Asia/Shanghai" value="Asia/Shanghai"><span class="icon-btn x" title="移除">${icon('x',13)}</span></div></div>
+    <span class="kv-add" data-act="wAddEnv">${icon('plus',13)}添加环境变量</span>
+    <div class="row-flex mt16">
+      <div class="form-item"><label class="f-label">工作目录</label><input class="input mono" placeholder="/app"></div>
+      <div class="form-item"><label class="f-label">启动命令</label><input class="input mono" placeholder="覆盖镜像默认 CMD"></div>
+    </div>
+    <div class="form-item"><label class="f-label">重启策略</label>${selHTML([{v:'no',t:'no · 不自动重启'},{v:'always',t:'always · 退出总是重启'},{v:'unless-stopped',t:'unless-stopped · 除非手动停止'},{v:'on-failure',t:'on-failure · 仅异常退出时重启'}],'unless-stopped · 除非手动停止','unless-stopped','w-restart')}</div>`;
+    if(k===3)return `
+    <div class="form-sec-title">数据卷挂载</div>
+    <div id="w-vols"><div class="kv-row">
+      <div style="width:180px">${selHTML(VOLUMES.map(v=>({v:v.name,t:v.name})).concat([{v:'__new',t:'＋ 创建新卷…'}]),'选择数据卷','','w-vol')}</div>
+      <input class="input mono" placeholder="容器路径，如 /var/lib/mysql" value="/data">
+      <div style="width:96px">${selHTML([{v:'rw',t:'读写 rw'},{v:'ro',t:'只读 ro'}],'','rw')}</div>
+      <span class="icon-btn x" title="移除">${icon('x',13)}</span></div></div>
+    <span class="kv-add" data-act="wAddVol">${icon('plus',13)}添加卷挂载</span>
+    <div class="form-sec-title mt16">绑定挂载（宿主机路径）</div>
+    <div id="w-binds"><div class="kv-row">
+      <input class="input mono" placeholder="宿主机路径，如 /data/conf" value="/data/conf/nginx.conf">
+      <span class="subtle">→</span>
+      <input class="input mono" placeholder="容器路径，如 /etc/nginx/nginx.conf" value="/etc/nginx/nginx.conf">
+      <div style="width:96px">${selHTML([{v:'rw',t:'读写 rw'},{v:'ro',t:'只读 ro'}],'','ro')}</div>
+      <span class="icon-btn x" title="移除">${icon('x',13)}</span></div></div>
+    <span class="kv-add" data-act="wAddBind">${icon('plus',13)}添加绑定挂载</span>
+    <div class="warn-strip mt16">${icon('infoc',14,1.8)}<span>绑定挂载将直接暴露宿主机文件系统路径，请确认路径可信，避免敏感目录泄漏。</span></div>`;
+    return `
+    <div class="form-item req"><label class="f-label">Docker 网络</label>${selHTML(netOpts,'选择容器网络','','w-net')}<div class="f-err">请选择网络</div>
+      <div class="f-help mt8">同一网络内的容器可通过容器名 / 别名互相访问。</div></div>
+    <div class="form-item"><label class="f-label">网络别名</label><input class="input mono" id="w-alias" placeholder="多个别名以空格分隔，如 api backend"></div>
+    <div class="form-sec-title">部署预览</div>
+    <div class="dlist full" id="w-sum"></div>
+    <div class="warn-strip">${icon('checkc',14,1.8)}<span>配置校验通过：预计镜像层复用率 87%，部署耗时约 4-8 秒。</span></div>`;
+  };
+  const footerHTML=()=>`
+    <span class="fl">步骤 ${step} / 4</span>
+    <button class="btn btn-default" data-w-cancel>取消</button>
+    ${step>1?`<button class="btn btn-default" data-w-prev>上一步</button>`:''}
+    ${step<4?`<button class="btn btn-primary" data-w-next>下一步${icon('arrowr',14)}</button>`:`<button class="btn btn-primary" id="w-submit" data-w-submit>${icon('play',14)}创建并启动</button>`}`;
+  const w=openModal({title:`${icon('box',17)}创建容器`,sub:'分步配置 · 部署到目标节点',width:'720px',cls:'lg',
+    content:`<div id="w-steps"></div><div id="w-panel">${[1,2,3,4].map(i=>`<div class="tab-panel" id="w-p${i}"></div>`).join('')}</div>`,
+    footer:footerHTML(),
+    onMount(w){
+      for(let i=1;i<=4;i++)w.querySelector('#w-p'+i).innerHTML=panelHTML(i);
+      initSelects(w);
+      const paint=()=>{
+        w.querySelector('#w-steps').innerHTML=stepsHTML();
+        for(let i=1;i<=4;i++)w.querySelector('#w-p'+i).style.display=i===step?'':'none';
+        w.querySelector('.modal-foot').innerHTML=footerHTML();
+        bindFoot();
+        if(step===4)fillSummary(w);
+        bindKv(w);
+      };
+      const fillSummary=w=>{
+        const g=s=>{const el=w.querySelector(`[data-name="${s}"]`);if(!el)return'';const sv=el.querySelector('.sv');return sv.classList.contains('ph')?'':sv.textContent};
+        w.querySelector('#w-sum').innerHTML=`
+          <div class="dl-item"><span class="dk">目标节点</span><span class="dv">${g('w-node')||'—'}</span></div>
+          <div class="dl-item"><span class="dk">容器名称</span><span class="dv">${w.querySelector('#w-name')?esc(w.querySelector('#w-name').value):''}</span></div>
+          <div class="dl-item"><span class="dk">镜像</span><span class="dv mono">${g('w-image')||'—'}</span></div>
+          <div class="dl-item"><span class="dk">网络</span><span class="dv">${g('w-net')||'未指定 · 默认 bridge'}</span></div>
+          <div class="dl-item"><span class="dk">重启策略</span><span class="dv">${g('w-restart')}</span></div>
+          <div class="dl-item"><span class="dk">端口映射</span><span class="dv mono" style="font-size:12px">8080→80/tcp</span></div>`;
+      };
+      const bindFoot=()=>{
+        w.querySelector('[data-w-cancel]').onclick=()=>w._close();
+        const prev=w.querySelector('[data-w-prev]');if(prev)prev.onclick=()=>{step--;paint()};
+        const next=w.querySelector('[data-w-next]');if(next)next.onclick=()=>{
+          if(step===1){
+            let ok=true;
+            const nodeSel=w.querySelector('[data-name="w-node"] .sel-trigger'),imgSel=w.querySelector('[data-name="w-image"] .sel-trigger'),name=w.querySelector('#w-name');
+            const nbad=!nodeSel.dataset.value,ibad=!imgSel.dataset.value,nmbad=!name.value.trim();
+            nodeSel.classList.toggle('err',nbad);imgSel.classList.toggle('err',ibad);
+            w.querySelectorAll('[data-name="w-node"],[data-name="w-image"]').forEach(s=>s.parentElement.querySelector('.f-err').classList.toggle('show',!s.querySelector('.sel-trigger').dataset.value));
+            name.classList.toggle('err',nmbad);
+            if(nmbad){const fe=name.parentElement.querySelector('.f-err');fe&&fe.classList.add('show')}
+            if(nbad||ibad||nmbad){toast('warning','表单校验未通过','请完成红色标注的必填项后继续。');return}
+          }
+          step++;paint();
+        };
+        const sub=w.querySelector('[data-w-submit]');if(sub)sub.onclick=e=>{
+          const name=w.querySelector('#w-name')?w.querySelector('#w-name').value:'';
+          const node=NODES.find(n=>n.name===w.querySelector('[data-name="w-node"] .sel-trigger').dataset.value);
+          const image=w.querySelector('[data-name="w-image"] .sel-trigger')?w.querySelector('[data-name="w-image"] .sel-trigger').querySelector('.sv').textContent:'nginx:1.25.3';
+          btnLoading(e.target,1800,()=>{
+            w._close();
+            CONTAINERS.unshift({id:'e'+Date.now().toString(16).slice(-8)+'a2f4',name:name||'new-container',node:node?node.name:'prod-node-01',image,ports:'0.0.0.0:8080→80/tcp',status:'running',cpu:0.8,mem:24.2,created:'2026-11-25 10:0'+Math.floor(Math.random()*9),uptime:'刚刚'});
+            toast('success','容器创建成功',`容器 ${name} 已在 ${node?node.name:''} 上启动运行（端口 8080→80/tcp）。`);
+            if(location.hash==='#/containers')renderContainers();
+          });
+        };
+      };
+      const bindKv=w=>{
+        w.querySelectorAll('#w-panel .kv-row .x').forEach(x=>x.onclick=()=>x.closest('.kv-row').remove());
+      };
+      paint();
+      w.querySelector('#w-panel').addEventListener('click',e=>{
+        const add=e.target.closest('.kv-add');if(!add)return;
+        e.preventDefault();
+        const act=add.dataset.act;
+        const mk=(html,box)=>{const t=document.createElement('template');t.innerHTML=html.trim();const row=t.content.firstChild;box.appendChild(row);initSelects(row);row.querySelector('.x').onclick=()=>row.remove();};
+        if(act==='wAddPort')mk(`<div class="kv-row"><input class="input" placeholder="宿主端口"><span class="subtle">→</span><input class="input" placeholder="容器端口"><div style="width:86px">${selHTML([{v:'tcp',t:'TCP'},{v:'udp',t:'UDP'}],'','tcp')}</div><span class="icon-btn x" title="移除">${icon('x',13)}</span></div>`,w.querySelector('#w-ports'));
+        if(act==='wAddEnv')mk(`<div class="kv-row"><input class="input mono" placeholder="KEY"><input class="input mono" placeholder="VALUE"><span class="icon-btn x" title="移除">${icon('x',13)}</span></div>`,w.querySelector('#w-envs'));
+        if(act==='wAddVol')mk(`<div class="kv-row"><div style="width:180px">${selHTML(VOLUMES.map(v=>({v:v.name,t:v.name})).concat([{v:'__new',t:'＋ 创建新卷…'}]),'选择数据卷','')}</div><input class="input mono" placeholder="容器路径"><div style="width:96px">${selHTML([{v:'rw',t:'读写 rw'},{v:'ro',t:'只读 ro'}],'','rw')}</div><span class="icon-btn x" title="移除">${icon('x',13)}</span></div>`,w.querySelector('#w-vols'));
+        if(act==='wAddBind')mk(`<div class="kv-row"><input class="input mono" placeholder="宿主机路径"><span class="subtle">→</span><input class="input mono" placeholder="容器路径"><div style="width:96px">${selHTML([{v:'rw',t:'读写 rw'},{v:'ro',t:'只读 ro'}],'','rw')}</div><span class="icon-btn x" title="移除">${icon('x',13)}</span></div>`,w.querySelector('#w-binds'));
+      });
+    }});
+}
+/* ---- Container Detail ---- */
+function openContainerDetail(c){
+  if(!c)return;
+  const tabs=[{k:'base',t:'基础信息'},{k:'res',t:'资源监控'},{k:'mount',t:'挂载'},{k:'net',t:'网络'},{k:'port',t:'端口映射'},{k:'env',t:'环境变量'}];
+  openModal({title:`${icon('box',17)}容器详情 · ${c.name}`,sub:`${c.id.slice(0,12)} · ${c.node}`,width:'820px',cls:'xl',
+    content:`<div class="tabs" style="margin-bottom:18px">${tabs.map((t,i)=>`<span class="t-item ${i===0?'on':''}" data-cdtab="${t.k}">${t.t}</span>`).join('')}</div><div class="tab-panel" id="cdPanel"></div>`,
+    footer:`<span class="fl">状态：${c.status==='running'?'<b style="color:var(--success)">运行中</b>':c.status==='stopped'?'<b style="color:var(--text-3)">已停止</b>':'<b style="color:var(--error)">异常</b>'}</span>
+      <button class="btn btn-default" data-cd-log>${icon('file',14)}日志</button>
+      <button class="btn btn-default" data-cd-term>${icon('terminal',14)}终端</button>
+      <button class="btn btn-primary" data-cd-close>关闭</button>`,
+    onMount(w){
+      const panel=w.querySelector('#cdPanel');
+      const renderTab=k=>{
+        if(k==='base')panel.innerHTML=`<div class="dlist">
+          <div class="dl-item"><span class="dk">容器 ID</span><span class="dv mono">${c.id}</span></div>
+          <div class="dl-item"><span class="dk">所属节点</span><span class="dv">${c.node}</span></div>
+          <div class="dl-item"><span class="dk">镜像</span><span class="dv mono">${c.image}</span></div>
+          <div class="dl-item"><span class="dk">运行状态</span><span class="dv">${statusTag(c.status,c.status==='exited'?c.exitCode:c.uptime)}</span></div>
+          <div class="dl-item"><span class="dk">创建时间</span><span class="dv mono">${c.created}</span></div>
+          <div class="dl-item"><span class="dk">重启策略</span><span class="dv">unless-stopped</span></div>
+          <div class="dl-item"><span class="dk">启动命令</span><span class="dv mono">/docker-entrypoint.sh nginx -g daemon off;</span></div>
+          <div class="dl-item"><span class="dk">CPU / 内存限额</span><span class="dv">2 核 / 512 MB</span></div>
+          <div class="dl-item"><span class="dk">健康检查</span><span class="dv"><span class="tag succ">healthy · 每 30s 探测 /health</span></span></div>
+          <div class="dl-item"><span class="dk">出口 IP</span><span class="dv mono">172.20.0.${20+(c.id.charCodeAt(0)%30)}</span></div></div>`;
+        else if(k==='res'){
+          if(c.status!=='running'){panel.innerHTML=emptyHTML('容器未运行，暂无实时指标','容器停止期间不产生资源指标。');return}
+          panel.innerHTML=`<div class="grid-2">
+          <div class="card" style="padding:14px 16px"><div class="flexb mb12"><b style="font-size:13px">CPU 使用率</b><span class="subtle">近 1 小时</span></div><div class="chart-box cdc" data-c="#1677ff" data-s="71"></div></div>
+          <div class="card" style="padding:14px 16px"><div class="flexb mb12"><b style="font-size:13px">内存占用</b><span class="subtle">近 1 小时 · MB</span></div><div class="chart-box cdc" data-c="#13c2c2" data-s="72" data-max="${(c.mem*1.6).toFixed(0)}"></div></div></div>`;
+          panel.querySelectorAll('.cdc').forEach((el,i)=>{
+            lineChart(el,{labels:timeLabels(12,5),height:170,maxY:el.dataset.max?+el.dataset.max:null,
+              series:[{name:i?'内存':i?'内存':'CPU',color:el.dataset.c,values:seriesGen(+el.dataset.s,12,i?c.mem/(+el.dataset.max||1)*100:34,8)}]});
+          });
+        }
+        else if(k==='mount')panel.innerHTML=`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>类型</th><th>源</th><th>挂载到容器</th><th>权限</th></tr></thead><tbody>
+          <tr><td><span class="tag cy">数据卷</span></td><td class="mono" style="font-size:12px">vol-app-data</td><td class="mono" style="font-size:12px">/data</td><td><span class="tag info">读写 rw</span></td></tr>
+          <tr><td><span class="tag gray">绑定挂载</span></td><td class="mono" style="font-size:12px">/data/conf/nginx.conf</td><td class="mono" style="font-size:12px">/etc/nginx/nginx.conf</td><td><span class="tag warn">只读 ro</span></td></tr></tbody></table></div>`;
+        else if(k==='net')panel.innerHTML=`<div class="dlist">
+          <div class="dl-item"><span class="dk">所属网络</span><span class="dv">app-net（bridge）</span></div>
+          <div class="dl-item"><span class="dk">容器 IP</span><span class="dv mono">172.20.0.5/16</span></div>
+          <div class="dl-item"><span class="dk">网络别名</span><span class="dv mono">api backend</span></div>
+          <div class="dl-item"><span class="dk">MAC 地址</span><span class="dv mono">02:42:ac:14:00:05</span></div>
+          <div class="dl-item"><span class="dk">网关</span><span class="dv mono">172.20.0.1</span></div>
+          <div class="dl-item"><span class="dk">DNS</span><span class="dv mono">127.0.0.11（内嵌 DNS）</span></div></div>`;
+        else if(k==='port')panel.innerHTML=`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>宿主绑定地址</th><th>宿主端口</th><th>容器端口</th><th>协议</th></tr></thead><tbody>
+          <tr><td class="mono">0.0.0.0</td><td class="mono">8080</td><td class="mono">80</td><td>tcp</td></tr>
+          <tr><td class="mono">0.0.0.0</td><td class="mono">8443</td><td class="mono">443</td><td>tcp</td></tr></tbody></table></div>`;
+        else panel.innerHTML=`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>变量名</th><th>值</th></tr></thead><tbody>
+          ${[['TZ','Asia/Shanghai'],['NGINX_WORKER_PROCESSES','auto'],['LOG_LEVEL','info'],['APP_ENV','production'],['MAX_CONNECTIONS','1024']].map(e=>`<tr><td class="mono" style="font-size:12px">${e[0]}</td><td class="mono" style="font-size:12px">${e[1]}</td></tr>`).join('')}</tbody></table></div>`;
+      };
+      renderTab('base');
+      w.querySelectorAll('[data-cdtab]').forEach(t=>t.onclick=()=>{
+        w.querySelectorAll('[data-cdtab]').forEach(x=>x.classList.toggle('on',x===t));renderTab(t.dataset.cdtab)});
+      w.querySelector('[data-cd-close]').onclick=()=>w._close();
+      w.querySelector('[data-cd-log]').onclick=()=>{w._close();openLogs(c)};
+      w.querySelector('[data-cd-term]').onclick=()=>{w._close();openContTerm(c)};
+    }});
+}
+/* ---- Container Logs ---- */
+function genLogLines(seed,n,startIdx=0){
+  const r=mulberry(seed);const out=[];
+  const now=new Date(2026,10,25,10,0,0);
+  for(let i=0;i<n;i++){
+    const s=LOG_SEEDS[Math.floor(r()*LOG_SEEDS.length)];
+    const d=new Date(now.getTime()-(n-i)*3000);
+    out.push({t:`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}`,lv:s.lv,msg:s.msg});
+  }
+  return out;
+}
+function openLogs(c){
+  if(!c)return;
+  let lines=genLogLines(991,26);
+  let kw='';
+  const lineHTML=l=>`<div class="l-line"><span class="l-t">${l.t}</span><span class="l-lv lv-${l.lv[0]}">${l.lv.toUpperCase()}</span><span class="l-msg">${hl(esc(l.msg))}</span></div>`;
+  const hl=t=>kw&&t.toLowerCase().includes(kw.toLowerCase())?t.replace(new RegExp('('+kw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi'),'<mark>$1</mark>'):t;
+  const m=openModal({title:`${icon('file',17)}容器日志 · ${c.name}`,sub:`docker logs --tail 200 -f`,width:'840px',cls:'xl',
+    content:`<div class="log-viewer">
+      <div class="log-head">
+        <span class="lv-title">docker logs -f ${c.id.slice(0,12)}</span>
+        <input class="input" id="logKw" placeholder="过滤关键词，高亮匹配行">
+        <span class="switch sm" id="logAuto" title="自动刷新"></span><span class="subtle" style="font-size:11px;color:#8b949e">自动刷新</span>
+        <span class="icon-btn" id="logDl" title="下载日志" style="color:#8b949e">${icon('download',14)}</span>
+        <span class="icon-btn" id="logClear" title="清屏" style="color:#8b949e">${icon('trash',14)}</span>
+      </div>
+      <div class="log-body" id="logBody"></div>
+      <div class="log-foot"><span id="logStat"></span><div class="autoscroll"><span>跟随滚动</span><span class="switch sm on" id="logFollow"></span></div></div>
+    </div>`,
+    footer:`<span class="fl">原型演示 · 日志为模拟数据</span><button class="btn btn-primary" data-l-close>关闭</button>`,
+    onMount(w){
+      const body=w.querySelector('#logBody'),stat=w.querySelector('#logStat'),auto=w.querySelector('#logAuto'),follow=w.querySelector('#logFollow');
+      const paint=()=>{
+        if(!lines.length){body.innerHTML=`<div class="log-empty-tip">日志已清空 · 等待新输出</div>`;stat.textContent='0 行';return}
+        body.innerHTML=lines.map(lineHTML).join('');
+        stat.textContent=`${lines.length} 行 · 高亮 ${kw?lines.filter(l=>l.msg.toLowerCase().includes(kw.toLowerCase())).length+' 条':0}`;
+        if(follow.classList.contains('on'))body.scrollTop=body.scrollHeight;
+      };
+      paint();
+      w.querySelector('[data-l-close]').onclick=()=>w._close();
+      w.querySelector('#logKw').oninput=e=>{kw=e.target.value.trim();paint()};
+      auto.onclick=()=>{
+        const on=auto.classList.toggle('on');
+        if(w._timer)clearInterval(w._timer);
+        if(on){w._timer=setInterval(()=>{
+          const nl=genLogLines(Math.random()*999,1)[0];
+          nl.t=new Date().toTimeString().slice(0,8);
+          lines.push(nl);if(lines.length>300)lines.shift();paint();
+        },2000);toast('success','自动刷新已开启','每 2 秒拉取一次新日志（-f 模式）。')}
+        else toast('info','自动刷新已关闭');
+      };
+      follow.onclick=()=>{follow.classList.toggle('on');if(follow.classList.contains('on'))body.scrollTop=body.scrollHeight};
+      w.querySelector('#logDl').onclick=()=>{
+        const txt=lines.map(l=>`${l.t} ${l.lv.toUpperCase()} ${l.msg}`).join('\n');
+        const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));
+        a.download=`${c.name}-logs-20261125.log`;a.click();
+        toast('success','日志已下载',`${lines.length} 行已保存为 ${c.name}-logs-20261125.log。`);
+      };
+      w.querySelector('#logClear').onclick=()=>{lines=[];kw='';w.querySelector('#logKw').value='';paint();toast('warning','日志已清空','缓冲区已清除，等待新输出。')};
+      const _close=w._close;w._close=()=>{if(w._timer)clearInterval(w._timer);_close()};
+    }});
+}
+/* ---- Container Terminal ---- */
+function openContTerm(c){
+  if(!c)return;
+  if(c.status!=='running'){toast('warning','容器未运行',`只有运行中的容器才能打开终端。请先启动 ${c.name}。`);return}
+  openModal({title:`${icon('terminal',17)}终端 · ${c.name}`,sub:`docker exec -it ${c.id.slice(0,12)} /bin/sh`,width:'780px',cls:'lg',
+    content:`<div class="term"><div class="term-bar"><div class="dots"><i></i><i></i><i></i></div><span class="t-title">exec -it ${c.id.slice(0,12)} /bin/sh</span><span class="t-badge">sh</span></div>
+    <div class="term-out" id="cTermOut"></div>
+    <div class="term-in"><span class="p">root@${c.id.slice(0,8)}:/#</span><input id="cTermIn" placeholder="输入命令回车 · help 查看命令" autocomplete="off"></div></div>`,
+    footer:`<span class="fl">原型演示：命令为模拟回显</span><button class="btn btn-primary" data-ct-close>关闭</button>`,
+    onMount(w){
+      const out=w.querySelector('#cTermOut'),input=w.querySelector('#cTermIn');
+      const p=`<span style="color:#7ee787">root@${c.id.slice(0,8)}:/#</span>`;
+      const write=(txt,cls)=>{const d=document.createElement('div');d.className='ln '+(cls||'');d.innerHTML=txt;out.appendChild(d);out.scrollTop=out.scrollHeight};
+      write(`Attached to container ${c.name}（${c.id.slice(0,12)}）· image ${c.image}`,'c-dim');
+      write(`Type "help" to list available demo commands.`,'c-dim');write('\u00a0');
+      input.addEventListener('keydown',e=>{
+        if(e.key!=='Enter')return;
+        const cmd=input.value.trim();input.value='';if(!cmd)return;
+        write(`${p} <span style="color:#e6edf3">${esc(cmd)}</span>`);
+        if(cmd==='clear'){out.innerHTML='';return}
+        if(cmd==='exit'){w._close();toast('info','终端已关闭',`已脱离 ${c.name} 的会话。`);return}
+        const resp=TERM_CMDS[cmd];
+        if(resp)write(esc(resp),'');
+        else if(/^echo /.test(cmd))write(esc(cmd.slice(5)));
+        else if(cmd.startsWith('docker'))write(`docker: '${esc(cmd.split(' ')[1]||'')}' is not a docker command.\nSee 'docker --help'`,'c-err');
+        else write(`sh: ${esc(cmd)}: not found`,'c-err');
+      });
+      setTimeout(()=>input.focus(),150);
+      w.querySelector('[data-ct-close]').onclick=()=>w._close();
+    }});
+}
+Object.assign(ACTIONS,{
+  nodeDetail(id){openNodeDetail(id)},
+  nodeTerm(id){const n=NODES.find(x=>x.id===id);n&&openNodeTerm(n)},
+  refresh(){renderCurrent();toast('success','已刷新','列表数据已更新至最新状态。')},
+  toggleSwitch(el,e){const sw=e.target.closest('.switch');sw.classList.toggle('on');toast(sw.classList.contains('on')?'success':'info',sw.classList.contains('on')?'已启用':'已停用','状态已保存（原型演示）。')},
+});
+/* ============================================================ Page: Images ============================================================ */
+const IS={kw:'',node:'',sel:new Set()};
+function renderImages(){
+  const rows=IMAGES.filter(im=>(!IS.kw||(im.name+':'+im.tag).toLowerCase().includes(IS.kw.toLowerCase()))&&(!IS.node||im.node===IS.node));
+  const trs=rows.map(im=>`<tr class="${IS.sel.has(im.id)?'sel-row':''}">
+    <td><span class="cbx ${IS.sel.has(im.id)?'on':''}" data-act="isSel" data-arg="${im.id}"></span></td>
+    <td><div class="cell-main">${icon('layers',14)}${im.name}</div><div class="cell-sub">${im.tag}</div></td>
+    <td class="mono" style="font-size:12px">${im.id}</td>
+    <td>${im.node}</td>
+    <td style="font-variant-numeric:tabular-nums">${im.size}</td>
+    <td class="subtle mono" style="font-size:12px">${im.created}</td>
+    <td>${im.used?'<span class="tag info" title="被容器引用">被 1 个容器引用</span>':'<span class="tag gray">未被使用</span>'}</td>
+    <td class="sticky-col"><div class="ops">
+      <span class="op" data-act="imgCreate" data-arg="${esc(im.name+':'+im.tag)}">创建容器</span>
+      <span class="op" data-act="imgPull" data-arg="${esc(im.name+':'+im.tag)}">更新</span>
+      <span class="op dg" data-act="imgDel" data-arg="${im.id}">删除</span></div></td></tr>`).join('');
+  $('#content').innerHTML=pageWrap('镜像管理','镜像管理','镜像的拉取、缓存与分发管理，支持私有仓库。',
+  `<div class="filter-bar">
+    <div class="filter-item"><span class="fl">镜像名称</span><input class="input input-s" id="isKw" placeholder="如 nginx" value="${IS.kw}"></div>
+    <div class="filter-item"><span class="fl">所属节点</span>${selHTML(OPT_NODES_ALL,'全部节点',IS.node)}</div>
+    <button class="btn btn-primary" data-act="isQuery">${icon('search',14)}查询</button>
+    <button class="btn btn-default" data-act="isReset">重置</button>
+    <div class="filter-spacer"></div>
+    <button class="btn btn-danger" ${IS.sel.size?'':'disabled'} data-act="isBatchDel">${icon('trash',14)}批量删除</button>
+    <button class="btn btn-default" data-act="imgUpload">${icon('upload',14)}上传镜像</button>
+    <button class="btn btn-primary" data-act="imgPullNew">${icon('download',14)}拉取镜像</button>
+  </div>
+  <div class="card">
+    <div class="tbl-toolbar"><div class="flex"><span class="subtle">镜像缓存</span><span class="tb-count">${rows.length} 个镜像 · 本地缓存合计 1.68 GB</span></div>
+    ${IS.sel.size?`<span class="batch-tag">${icon('check',13,2.4)}已选 ${IS.sel.size} 个镜像<span class="x" data-act="isClearSel">${icon('x',12,2.4)}</span></span>`:''}
+    <div class="grow"></div><button class="btn btn-default btn-sm" data-act="refresh">${icon('refresh',13)}刷新</button></div>
+    <div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th style="width:36px"><span class="cbx ${rows.length&&rows.every(r=>IS.sel.has(r.id))?'on':''}" data-act="isSelAll"></span></th>
+    <th>镜像名称 / 标签</th><th>镜像 ID</th><th>所属节点</th><th>大小</th><th>创建时间</th><th>引用</th><th class="sticky-col" style="width:180px">操作</th></tr></thead>
+    <tbody>${trs||`<tr><td colspan="8">${emptyHTML('暂无镜像','该节点还没有镜像缓存，可以拉取一个试试',`<button class="btn btn-primary" data-act="imgPullNew">${icon('download',14)}拉取镜像</button>`)}</td></tr>`}</tbody></table></div>
+    ${pgnHTML(rows.length,1,1)}</div>`);
+  const s=$('.filter-bar .select');
+  if(s&&!s._bound){s._bound=1;s.addEventListener('selchange',e=>{IS.node=e.detail;renderImages()})}
+  $('#isKw')&&($('#isKw').oninput=e=>{IS.kw=e.target.value.trim();clearTimeout(IS._t);IS._t=setTimeout(renderImages,240)});
+}
+Object.assign(ACTIONS,{
+  isQuery(){renderImages();toast('info','查询完成',`匹配到 ${IMAGES.filter(im=>(!IS.kw||(im.name+':'+im.tag).includes(IS.kw))&&(!IS.node||im.node===IS.node)).length} 个镜像。`)},
+  isReset(){IS.kw='';IS.node='';renderImages()},
+  isSel(a){IS.sel.has(a)?IS.sel.delete(a):IS.sel.add(a);renderImages()},
+  isSelAll(){const rows=IMAGES.filter(im=>(!IS.kw||(im.name+':'+im.tag).toLowerCase().includes(IS.kw.toLowerCase()))&&(!IS.node||im.node===IS.node));
+    const all=rows.every(r=>IS.sel.has(r.id));rows.forEach(r=>all?IS.sel.delete(r.id):IS.sel.add(r.id));renderImages()},
+  isClearSel(){IS.sel.clear();renderImages()},
+  isBatchDel(){const n=IS.sel.size;
+    confirmDialog({title:'批量删除镜像',danger:true,okText:'删除 '+n+' 个',
+      content:`确认删除选中的 <b>${n}</b> 个镜像？<br><span style="font-size:12px;color:var(--text-3)">被容器引用的镜像将自动跳过。</span>`,
+      onOk(){toast('success','批量删除完成',`已删除 ${n} 个未使用镜像，释放磁盘 284 MB。`);IS.sel.clear();renderImages()}})},
+  imgDel(id){
+    const im=IMAGES.find(x=>x.id===id);
+    if(im.used){toast('error','无法删除','镜像正被容器引用（worker-queue）。请先停止并删除相关容器。');return}
+    confirmDialog({title:'删除镜像',danger:true,okText:'删除镜像',
+      content:`确认删除镜像 <b>${im.name}:${im.tag}</b>（${im.size}）？`,
+      onOk(){IMAGES.splice(IMAGES.indexOf(im),1);toast('success','镜像已删除',`已释放磁盘空间 ${im.size}。`);renderImages()}});
+  },
+  imgCreate(tag){openCreateContainer(tag)},
+  imgPull(tag){toast('info','开始更新镜像',`正在向节点同步 ${tag} 的最新版本…`);setTimeout(()=>toast('success','镜像已是最新',`${tag} 已同步（digest 匹配）。`),1800)},
+  imgUpload(){openUploadImage()},
+  imgPullNew(){openPullImage(null)},
+});
+function openPullImage(pref){
+  const m=openModal({title:`${icon('download',17)}拉取镜像`,sub:'从远程仓库拉取到指定节点',width:'560px',
+    content:`
+    <div class="form-item req"><label class="f-label">目标节点</label>${selHTML(OPT_NODES,'选择节点','','pl-node')}<div class="f-err">请选择目标节点</div></div>
+    <div class="form-item"><label class="f-label">镜像仓库</label>${selHTML([{v:'docker.io',t:'docker.io（官方）'},{v:'registry.local',t:'registry.local（企业私有）'},{v:'registry.cn-hangzhou.aliyuncs.com/company',t:'阿里云 · 企业实例'}],'docker.io','docker.io','pl-reg')}
+      <div class="f-help mt8">私有仓库的认证信息在「系统设置 → 仓库配置」中维护。</div></div>
+    <div class="row-flex">
+      <div class="form-item req"><label class="f-label">镜像名称</label><input class="input mono" id="pl-name" placeholder="如 nginx 或 registry.local/app/backend" value="${pref?esc(pref.split(':')[0]):''}"><div class="f-err">请输入镜像名称</div></div>
+      <div class="form-item" style="max-width:140px"><label class="f-label">标签</label><input class="input mono" id="pl-tag" placeholder="latest" value="${pref?esc(pref.split(':')[1]||'latest'):'latest'}"></div>
+    </div>
+    <div id="pl-progress" style="display:none"></div>`,
+    footer:`<button class="btn btn-default" data-pl-cancel>取消</button><button class="btn btn-primary" data-pl-go>${icon('download',14)}开始拉取</button>`,
+    onMount(w){
+      w.querySelector('[data-pl-cancel]').onclick=()=>w._close();
+      w.querySelector('[data-pl-go]').onclick=e=>{
+        const name=w.querySelector('#pl-name'),nodeSel=w.querySelector('[data-name="pl-node"] .sel-trigger');
+        const valid=name.value.trim()&&nodeSel.dataset.value;
+        name.classList.toggle('err',!name.value.trim());
+        name.parentElement.querySelector('.f-err').classList.toggle('show',!name.value.trim());
+        w.querySelector('[data-name="pl-node"]').parentElement.querySelector('.f-err').classList.toggle('show',!nodeSel.dataset.value);
+        nodeSel.classList.toggle('err',!nodeSel.dataset.value);
+        if(!valid){toast('warning','表单校验未通过','请完成必填项。');return}
+        const tag=w.querySelector('#pl-tag').value||'latest',reg=w.querySelector('[data-name="pl-reg"] .sel-trigger').dataset.value;
+        const prog=w.querySelector('#pl-progress');prog.style.display='block';
+        e.target.style.display='none';
+        const stages=[
+          `Pulling from ${reg}/${name.value.split('/').pop()} …`,
+          `Downloading layers [=====>           ] ${(Math.random()*120+40).toFixed(0)}MB / 187MB`,
+          `Verifying checksum …`,
+          `Download complete`,
+          `Digest: sha256:${Math.random().toString(16).slice(2,10)}…`,
+          `Status: Downloaded newer image for ${name.value}:${tag}`];
+        prog.innerHTML=`<div class="prog mb12"><div class="p-fill" style="width:0%"></div></div><div class="pull-stage" id="plStages">${stages.map((s,i)=>`<div class="st" data-i="${i}"><span class="st-ic">${i<5?icon('download',12,2):icon('check',12,2.4)}</span><span>${s}</span></div>`).join('')}</div>`;
+        const fill=prog.querySelector('.p-fill'),sts=[...prog.querySelectorAll('.st')];
+        let p=0,si=0;sts[0].classList.add('on');
+        const timer=setInterval(()=>{
+          p+=8+Math.random()*9;fill.style.width=Math.min(100,p)+'%';
+          const ni=Math.min(stages.length-1,Math.floor(p/100*stages.length));
+          for(let i=si+1;i<=ni;i++){sts[i].classList.add('on');if(i<stages.length-1)sts[i].classList.add('done')}
+          si=ni;
+          if(p>=100){
+            clearInterval(timer);sts.forEach(s=>{s.classList.add('on','done')});fill.style.width='100%';
+            setTimeout(()=>{
+              toast('success','镜像拉取完成',`${name.value}:${tag} 已保存到 ${nodeSel.dataset.value}（187 MB）。`);
+              IMAGES.unshift({id:'sha256:'+Math.random().toString(16).slice(2,6)+'…'+Math.random().toString(16).slice(2,6),name:name.value,tag:tag,node:nodeSel.dataset.value,size:'187 MB',created:'2026-11-25 10:00',used:0});
+              w._close();if(location.hash==='#/images')renderImages();
+            },600);
+          }
+        },330);
+      };
+    }});
+}
+function openUploadImage(){
+  openModal({title:`${icon('upload',17)}上传镜像`,sub:'推送本地 tar 包到私有仓库',width:'520px',
+    content:`
+    <div class="form-item req"><label class="f-label">目标仓库</label>${selHTML(REPOS.filter(r=>r.enabled).map(r=>({v:r.url,t:r.url})).concat([{v:'registry.local',t:'registry.local'}]),'registry.local','registry.local')}</div>
+    <div class="form-item req"><label class="f-label">镜像 tar 包</label>
+      <div class="card" style="border-style:dashed;padding:18px;text-align:center;cursor:pointer" data-up-file>
+      ${icon('upload',22,1.6)}
+      <div style="font-size:13px;font-weight:600;margin-top:8px">点击选择或拖入 .tar 文件</div>
+      <div class="subtle" style="font-size:11.5px;margin-top:4px">docker save 产物 · 最大 2 GB</div></div>
+      <div class="f-err">${icon('alertc',11,2.2)}请选择要上传的文件</div></div>
+    <div class="form-item"><label class="f-label">推送后打标签</label><input class="input mono" placeholder="registry.local/app/backend:v2.4.0" value="registry.local/app/backend:v2.4.0"></div>`,
+    footer:`<span class="fl">将自动执行 docker load + docker push</span><button class="btn btn-default" data-up-cancel>取消</button><button class="btn btn-primary" data-up-go>${icon('upload',14)}推送</button>`,
+    onMount(w){
+      const drop=w.querySelector('[data-up-file]');
+      drop.onclick=()=>{drop.innerHTML=`${icon('checkc',22,1.6)}<div style="font-size:13px;font-weight:600;margin-top:8px;color:var(--success)">backend_v2.4.0.tar（214 MB）已选择</div><div class="subtle" style="font-size:11.5px;margin-top:4px">点击可重新选择</div>`};
+      w.querySelector('[data-up-cancel]').onclick=()=>w._close();
+      w.querySelector('[data-up-go]').onclick=e=>{
+        btnLoading(e.target,2400,()=>{
+          toast('success','推送完成','镜像已上传至 registry.local/app/backend:v2.4.0。');
+          w._close();
+        });
+      };
+    }});
+}
+
+/* ============================================================ Page: Volumes ============================================================ */
+const VS={kw:'',node:''};
+function renderVolumes(){
+  const rows=VOLUMES.filter(v=>(!VS.kw||v.name.includes(VS.kw))&&(!VS.node||v.node===VS.node));
+  const trs=rows.map(v=>`<tr>
+    <td><div class="cell-main">${icon('database',14)}${v.name}</div><div class="cell-sub mono">${v.mount}</div></td>
+    <td>${v.node}</td>
+    <td><span class="tag ${v.driver==='local'?'cy':'info'}">${v.driver}</span></td>
+    <td>${v.containers.length?v.containers.map(c=>`<span class="tag info" style="margin-right:4px">${icon('box',10,2.2)}${c}</span>`).join(''):'<span class="subtle">未挂载</span>'}</td>
+    <td style="font-variant-numeric:tabular-nums">${v.size}</td>
+    <td class="subtle mono" style="font-size:12px">${v.created}</td>
+    <td class="sticky-col"><div class="ops">
+      <span class="op" data-act="volDetail" data-arg="${v.id}">详情</span>
+      <span class="op dg" data-act="volDel" data-arg="${v.id}">删除</span></div></td></tr>`).join('');
+  $('#content').innerHTML=pageWrap('数据卷管理','数据卷管理','持久化存储的创建、挂载与回收。',
+  `<div class="filter-bar">
+    <div class="filter-item"><span class="fl">卷名称</span><input class="input input-s" id="vsKw" placeholder="如 mysql-data" value="${VS.kw}"></div>
+    <div class="filter-item"><span class="fl">所属节点</span>${selHTML(OPT_NODES_ALL,'全部节点',VS.node)}</div>
+    <button class="btn btn-primary" data-act="vsQuery">${icon('search',14)}查询</button>
+    <button class="btn btn-default" data-act="vsReset">重置</button>
+    <div class="filter-spacer"></div>
+    <button class="btn btn-primary" data-act="volAdd">${icon('plus',14)}新增数据卷</button>
+  </div>
+  <div class="card">
+    <div class="tbl-toolbar"><div class="flex"><span class="subtle">数据卷</span><span class="tb-count">${rows.length} 个卷 · 累计占用 26.3 GB</span></div><div class="grow"></div>
+    <button class="btn btn-default btn-sm" data-act="refresh">${icon('refresh',13)}刷新</button></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>卷名称</th><th>所属节点</th><th>驱动</th><th>挂载容器</th><th>占用大小</th><th>创建时间</th><th class="sticky-col" style="width:110px">操作</th></tr></thead>
+    <tbody>${trs||`<tr><td colspan="7">${emptyHTML('暂无数据卷','点击「新增数据卷」创建持久化存储')}</td></tr>`}</tbody></table></div>
+    ${pgnHTML(rows.length,1,1)}</div>`);
+  const s=$('.filter-bar .select');
+  if(s&&!s._bound){s._bound=1;s.addEventListener('selchange',e=>{VS.node=e.detail;renderVolumes()})}
+  $('#vsKw')&&($('#vsKw').oninput=e=>{VS.kw=e.target.value.trim();clearTimeout(VS._t);VS._t=setTimeout(renderVolumes,240)});
+}
+Object.assign(ACTIONS,{
+  vsQuery(){renderVolumes();toast('info','查询完成',`匹配到 ${VOLUMES.filter(v=>(!VS.kw||v.name.includes(VS.kw))&&(!VS.node||v.node===VS.node)).length} 个数据卷。`)},
+  vsReset(){VS.kw='';VS.node='';renderVolumes()},
+  volAdd(){
+    openModal({title:`${icon('database',17)}新增数据卷`,sub:'创建持久化存储卷',width:'520px',
+      content:`
+      <div class="form-item req"><label class="f-label">目标节点</label>${selHTML(OPT_NODES,'选择节点','','vv-node')}<div class="f-err">请选择目标节点</div></div>
+      <div class="form-item req"><label class="f-label">卷名称</label><input class="input mono" id="vv-name" placeholder="如 es-data"><div class="f-err">卷名称必填</div></div>
+      <div class="form-item"><label class="f-label">驱动类型</label>${selHTML([{v:'local',t:'local · 本地卷（默认）'},{v:'nfs',t:'nfs · 网络文件系统'},{v:'tmpfs',t:'tmpfs · 内存卷'}],'local · 本地卷（默认）','local')}
+        <div class="f-help mt8">tmpfs 卷不持久化；nfs 需在「系统设置」预先登记 NAS 地址。</div></div>
+      <div class="form-item"><label class="f-label">备注</label><textarea class="textarea" placeholder="用途、负责人、备份策略等"></textarea></div>`,
+      footer:`<button class="btn btn-default" data-vv-cancel>取消</button><button class="btn btn-primary" data-vv-ok>${icon('plus',14)}创建</button>`,
+      onMount(w){
+        w.querySelector('[data-vv-cancel]').onclick=()=>w._close();
+        w.querySelector('[data-vv-ok]').onclick=e=>{
+          const name=w.querySelector('#vv-name'),nodeSel=w.querySelector('[data-name="vv-node"] .sel-trigger');
+          const bad=!name.value.trim()||!nodeSel.dataset.value;
+          name.classList.toggle('err',!name.value.trim());
+          name.parentElement.querySelector('.f-err').classList.toggle('show',!name.value.trim());
+          w.querySelector('[data-name="vv-node"]').parentElement.querySelector('.f-err').classList.toggle('show',!nodeSel.dataset.value);
+          nodeSel.classList.toggle('err',!nodeSel.dataset.value);
+          if(bad){toast('warning','表单校验未通过','请完成必填项。');return}
+          btnLoading(e.target,1400,()=>{
+            VOLUMES.unshift({id:'vol-'+Date.now(),name:name.value,node:nodeSel.dataset.value,driver:'local',mount:'/data',containers:[],created:'2026-11-25 10:00',size:'0 B'});
+            w._close();toast('success','数据卷已创建',`卷 ${name.value} 已在 ${nodeSel.dataset.value} 上创建（local 驱动）。`);
+            if(location.hash==='#/volumes')renderVolumes();
+          });
+        };
+      }});
+  },
+  volDetail(id){
+    const v=VOLUMES.find(x=>x.id===id);if(!v)return;
+    openModal({title:`${icon('database',17)}卷详情 · ${v.name}`,sub:`${v.node} · ${v.driver} 驱动`,width:'640px',
+      content:`<div class="dlist">
+      <div class="dl-item"><span class="dk">卷名称</span><span class="dv mono">${v.name}</span></div>
+      <div class="dl-item"><span class="dk">驱动</span><span class="dv">${v.driver}</span></div>
+      <div class="dl-item"><span class="dk">挂载点</span><span class="dv mono">/var/lib/docker/volumes/${v.name}/_data</span></div>
+      <div class="dl-item"><span class="dk">占用大小</span><span class="dv">${v.size}</span></div>
+      <div class="dl-item"><span class="dk">创建时间</span><span class="dv mono">${v.created}</span></div>
+      <div class="dl-item"><span class="dk">备份策略</span><span class="dv"><span class="tag succ">每日 02:00 快照</span></span></div>
+      </div>
+      <div class="form-sec-title" style="margin-top:18px">挂载中的容器</div>
+      ${v.containers.length?`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>容器</th><th>挂载路径</th><th>权限</th></tr></thead><tbody>
+      ${v.containers.map(c=>`<tr><td>${icon('box',12)}${c}</td><td class="mono" style="font-size:12px">${v.mount}</td><td><span class="tag info">读写 rw</span></td></tr>`).join('')}</tbody></table></div>`:emptyHTML('该卷当前未被任何容器挂载')}`,
+      footer:`<button class="btn btn-primary" data-x1>关闭</button>`,
+      onMount(w){w.querySelector('[data-x1]').onclick=()=>w._close()}});
+  },
+  volDel(id){
+    const v=VOLUMES.find(x=>x.id===id);
+    if(v.containers.length){toast('error','无法删除','卷正被容器 '+v.containers.join('、')+' 挂载使用。请先停止相关容器。');return}
+    confirmDialog({title:'删除数据卷',danger:true,okText:'删除卷',
+      content:`确认删除数据卷 <b>${v.name}</b>（${v.size}）？<br><span style="font-size:12px;color:var(--text-3)">卷内数据将不可恢复地丢失。</span>`,
+      onOk(){VOLUMES.splice(VOLUMES.indexOf(v),1);toast('success','数据卷已删除',`卷 ${v.name} 及其 ${v.size} 数据已清除。`);renderVolumes()}});
+  },
+});
+
+/* ============================================================ Page: Networks ============================================================ */
+const NWS={kw:'',node:''};
+function renderNetworks(){
+  const rows=NETWORKS.filter(n=>(!NWS.kw||n.name.includes(NWS.kw))&&(!NWS.node||n.node.includes(NWS.node)));
+  const trs=rows.map(n=>`<tr>
+    <td><div class="cell-main">${icon('network',14)}${n.name}</div></td>
+    <td class="mono" style="font-size:12px">${n.cid}</td>
+    <td>${n.node}</td>
+    <td><span class="tag ${n.driver==='bridge'?'info':n.driver==='host'?'gray':n.driver==='null'?'gray':'cy'}">${n.driver}</span></td>
+    <td class="mono" style="font-size:12px">${n.subnet}</td>
+    <td class="mono" style="font-size:12px">${n.gateway}</td>
+    <td>${n.containers?n.containers+' 个':'—'}</td>
+    <td class="subtle" style="font-size:12px">${n.created}</td>
+    <td class="sticky-col"><div class="ops">
+      <span class="op" data-act="netDetail" data-arg="${n.id}">详情</span>
+      ${n.driver==='bridge'?`<span class="op dg" data-act="netDel" data-arg="${n.id}">删除</span>`:''}</div></td></tr>`).join('');
+  $('#content').innerHTML=pageWrap('网络管理','网络管理','容器网络的创建、子网规划与隔离。',
+  `<div class="filter-bar">
+    <div class="filter-item"><span class="fl">网络名称</span><input class="input input-s" id="nwKw" placeholder="如 app-net" value="${NWS.kw}"></div>
+    <div class="filter-item"><span class="fl">所属节点</span>${selHTML(OPT_NODES_ALL,'全部节点',NWS.node)}</div>
+    <button class="btn btn-primary" data-act="nwQuery">${icon('search',14)}查询</button>
+    <button class="btn btn-default" data-act="nwReset">重置</button>
+    <div class="filter-spacer"></div>
+    <button class="btn btn-primary" data-act="netAdd">${icon('plus',14)}创建网络</button>
+  </div>
+  <div class="card">
+    <div class="tbl-toolbar"><div class="flex"><span class="subtle">Docker 网络</span><span class="tb-count">${rows.length} 个网络 · bridge / host / overlay</span></div><div class="grow"></div>
+    <button class="btn btn-default btn-sm" data-act="refresh">${icon('refresh',13)}刷新</button></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>网络名称</th><th>网络 ID</th><th>所属节点</th><th>驱动</th><th>子网</th><th>网关</th><th>关联容器</th><th>创建时间</th><th class="sticky-col" style="width:110px">操作</th></tr></thead>
+    <tbody>${trs||`<tr><td colspan="9">${emptyHTML('暂无网络','点击「创建网络」新建容器网络')}</td></tr>`}</tbody></table></div>
+    ${pgnHTML(rows.length,1,1)}</div>`);
+  const s=$('.filter-bar .select');
+  if(s&&!s._bound){s._bound=1;s.addEventListener('selchange',e=>{NWS.node=e.detail;renderNetworks()})}
+  $('#nwKw')&&($('#nwKw').oninput=e=>{NWS.kw=e.target.value.trim();clearTimeout(NWS._t);NWS._t=setTimeout(renderNetworks,240)});
+}
+Object.assign(ACTIONS,{
+  nwQuery(){renderNetworks();toast('info','查询完成',`匹配到 ${NETWORKS.length} 个网络。`)},
+  nwReset(){NWS.kw='';NWS.node='';renderNetworks()},
+  netAdd(){
+    openModal({title:`${icon('network',17)}创建 Docker 网络`,sub:'自定义容器网络与子网',width:'540px',
+      content:`
+      <div class="row-flex">
+      <div class="form-item req"><label class="f-label">目标节点</label>${selHTML(OPT_NODES,'选择节点','','cn-node')}<div class="f-err">请选择节点</div></div>
+      <div class="form-item req"><label class="f-label">网络名称</label><input class="input mono" id="cn-name" placeholder="如 service-mesh"><div class="f-err">网络名称必填</div></div></div>
+      <div class="form-item"><label class="f-label">网络驱动</label>${selHTML([{v:'bridge',t:'bridge · 桥接（默认）'},{v:'overlay',t:'overlay · 跨主机集群'},{v:'macvlan',t:'macvlan · 物理网络直通'},{v:'ipvlan',t:'ipvlan · IP 虚拟化'}],'bridge · 桥接（默认）','bridge')}</div>
+      <div class="row-flex">
+      <div class="form-item"><label class="f-label">子网（CIDR）</label><input class="input mono" id="cn-sub" value="172.22.0.0/16" placeholder="172.22.0.0/16"><div class="f-help">不填将由 Docker 自动分配地址池。</div></div>
+      <div class="form-item"><label class="f-label">网关</label><input class="input mono" id="cn-gw" value="172.22.0.1"></div></div>
+      <div class="form-item"><label class="f-label">高级选项</label>
+        <div class="switch-row">${switchHTML(false)}<span class="subtle">启用内部网络（禁用外部出口）</span></div>
+        <div class="switch-row mt8">${switchHTML(true)}<span class="subtle">启用内嵌 DNS 服务（127.0.0.11）</span></div></div>`,
+      footer:`<button class="btn btn-default" data-cn-cancel>取消</button><button class="btn btn-primary" data-cn-ok>${icon('plus',14)}创建网络</button>`,
+      onMount(w){
+        w.querySelector('[data-cn-cancel]').onclick=()=>w._close();
+        w.querySelectorAll('.switch').forEach(sw=>sw.onclick=()=>sw.classList.toggle('on'));
+        w.querySelector('[data-cn-ok]').onclick=e=>{
+          const name=w.querySelector('#cn-name'),nodeSel=w.querySelector('[data-name="cn-node"] .sel-trigger');
+          name.classList.toggle('err',!name.value.trim());
+          name.parentElement.querySelector('.f-err').classList.toggle('show',!name.value.trim());
+          w.querySelector('[data-name="cn-node"]').parentElement.querySelector('.f-err').classList.toggle('show',!nodeSel.dataset.value);
+          nodeSel.classList.toggle('err',!nodeSel.dataset.value);
+          if(!name.value.trim()||!nodeSel.dataset.value){toast('warning','表单校验未通过','请完成必填项。');return}
+          btnLoading(e.target,1500,()=>{
+            NETWORKS.unshift({id:'net-'+Date.now(),name:name.value,cid:Math.random().toString(16).slice(2,6)+'…'+Math.random().toString(16).slice(2,6),node:nodeSel.dataset.value,driver:'bridge',subnet:w.querySelector('#cn-sub').value,gateway:w.querySelector('#cn-gw').value,containers:0,created:'2026-11-25 10:00'});
+            w._close();toast('success','网络创建成功',`网络 ${name.value}（${w.querySelector('#cn-sub').value}）已创建。`);
+            if(location.hash==='#/networks')renderNetworks();
+          });
+        };
+      }});
+  },
+  netDetail(id){
+    const n=NETWORKS.find(x=>x.id===id);if(!n)return;
+    openModal({title:`${icon('network',17)}网络详情 · ${n.name}`,sub:`${n.driver} 驱动`,width:'620px',
+      content:`<div class="dlist">
+      <div class="dl-item"><span class="dk">网络 ID</span><span class="dv mono">${n.cid}</span></div>
+      <div class="dl-item"><span class="dk">作用范围</span><span class="dv">${n.node}</span></div>
+      <div class="dl-item"><span class="dk">驱动</span><span class="dv">${n.driver}</span></div>
+      <div class="dl-item"><span class="dk">子网</span><span class="dv mono">${n.subnet}</span></div>
+      <div class="dl-item"><span class="dk">网关</span><span class="dv mono">${n.gateway}</span></div>
+      <div class="dl-item"><span class="dk">内嵌 DNS</span><span class="dv">127.0.0.11（已启用）</span></div>
+      <div class="dl-item"><span class="dk">IP 地址段</span><span class="dv mono">172.20.0.2 - 172.20.255.254</span></div>
+      <div class="dl-item"><span class="dk">关联容器</span><span class="dv">${n.containers} 个</span></div>
+      </div>
+      <div class="form-sec-title" style="margin-top:16px">接入容器</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>容器</th><th>容器 IP</th><th>别名</th></tr></thead><tbody>
+      <tr><td>${icon('box',12)}nginx-proxy</td><td class="mono" style="font-size:12px">172.20.0.5</td><td class="mono" style="font-size:12px">api</td></tr>
+      <tr><td>${icon('box',12)}worker-queue</td><td class="mono" style="font-size:12px">172.20.0.6</td><td class="mono" style="font-size:12px">worker</td></tr></tbody></table></div>`,
+      footer:`<button class="btn btn-primary" data-x1>关闭</button>`,
+      onMount(w){w.querySelector('[data-x1]').onclick=()=>w._close()}});
+  },
+  netDel(id){
+    const n=NETWORKS.find(x=>x.id===id);
+    if(n.containers>0){toast('error','无法删除','网络仍有 '+n.containers+' 个容器接入。请先断开相关容器。');return}
+    confirmDialog({title:'删除网络',danger:true,okText:'删除网络',
+      content:`确认删除网络 <b>${n.name}</b>？<br><span style="font-size:12px;color:var(--text-3)">该网络上的容器将全部断开连接。</span>`,
+      onOk(){NETWORKS.splice(NETWORKS.indexOf(n),1);toast('success','网络已删除',`网络 ${n.name} 已删除。`);renderNetworks()}});
+  },
+});
+/* ============================================================ Page: Monitor ============================================================ */
+const MON={node:'',range:'6h'};
+function monCfg(){return{'1h':[12,5],'6h':[24,15],'24h':[48,30],'7d':[56,180]}[MON.range]}
+function renderMonitor(){
+  const node=MON.node,cfg=monCfg(),labels=timeLabels(cfg[0],cfg[1]);
+  const seed=NODES.findIndex(n=>n.name===node)*7+3;
+  const top=CONTAINERS.filter(c=>(!node||c.node===node)&&c.status==='running').sort((a,b)=>b.cpu-a.cpu).slice(0,8);
+  $('#content').innerHTML=pageWrap('监控中心','监控中心','节点与容器的资源使用率、IO 与网络流量的多维观测。',
+  `<div class="filter-bar">
+    <div class="filter-item"><span class="fl">节点</span>${selHTML(OPT_NODES_ALL,'全部节点',node)}</div>
+    <div class="filter-item"><span class="fl">时间范围</span>
+      <div class="seg">${['1h','6h','24h','7d'].map(r=>`<span class="si ${MON.range===r?'on':''}" data-act="monRange" data-arg="${r}">${({'1h':'近 1 小时','6h':'近 6 小时','24h':'近 24 小时','7d':'近 7 天'})[r]}</span>`).join('')}</div></div>
+    <div class="filter-item"><span class="fl">自动刷新</span><div class="switch-row"><span class="switch on" id="monAuto"></span><span class="subtle" style="font-size:12px">每 15s</span></div></div>
+    <div class="filter-spacer"></div>
+    <button class="btn btn-default" data-act="exportCsv">${icon('download',14)}导出快照</button>
+  </div>
+  <div class="monitor-grid">
+    <div class="card"><div class="card-head"><div class="ct">${icon('cpu',16)}CPU 使用率</div><span class="subtle mono" style="font-size:12px">当前 ${'52.4'}%</span></div>
+      <div class="card-body"><div class="chart-box" id="mc1" style="height:200px"></div></div></div>
+    <div class="card"><div class="card-head"><div class="ct">${icon('drive',16)}内存使用率</div><span class="subtle mono" style="font-size:12px">当前 ${'61.8'}%</span></div>
+      <div class="card-body"><div class="chart-box" id="mc2" style="height:200px"></div></div></div>
+    <div class="card"><div class="card-head"><div class="ct">${icon('chart',16)}磁盘 IO</div><span class="subtle mono" style="font-size:12px">读 48.2 · 写 26.7 MB/s</span></div>
+      <div class="card-body"><div class="chart-box" id="mc3" style="height:200px"></div>
+      <div class="chart-legend" style="margin-top:8px"><span class="lg" style="color:#fa8c16"><i></i>读</span><span class="lg" style="color:#722ed1"><i></i>写</span></div></div></div>
+    <div class="card"><div class="card-head"><div class="ct">${icon('network',16)}网络流量</div><span class="subtle mono" style="font-size:12px">入 312 · 出 186 Mbps</span></div>
+      <div class="card-body"><div class="chart-box" id="mc4" style="height:200px"></div>
+      <div class="chart-legend" style="margin-top:8px"><span class="lg" style="color:#1677ff"><i></i>入方向</span><span class="lg" style="color:#13c2c2"><i></i>出方向</span></div></div></div>
+  </div>
+  <div class="card mt16">
+    <div class="card-head"><div class="ct">${icon('box',16)}容器资源 TOP 8<span class="sub">按 CPU 排序</span></div>
+      <div class="seg"><span class="si on">CPU</span><span class="si" data-act="toastStub">内存</span><span class="si" data-act="toastStub">网络</span></div></div>
+    <div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>排名</th><th>容器</th><th>节点</th><th>CPU 使用率</th><th>内存</th><th>内存使用率</th><th>网络 IO（入/出）</th><th>操作</th></tr></thead>
+      <tbody>${top.map((c,i)=>`<tr>
+      <td><span class="tag ${i<3?'err':'gray'}" style="font-weight:700">#${i+1}</span></td>
+      <td><div class="cell-main">${icon('box',13)}${c.name}</div></td>
+      <td>${c.node}</td>
+      <td>${resBar(c.cpu)}</td>
+      <td style="font-variant-numeric:tabular-nums">${c.mem} MB</td>
+      <td>${resBar(Math.round(c.mem/512*100))}</td>
+      <td class="mono" style="font-size:12px">${(c.cpu*3.1).toFixed(1)} / ${(c.cpu*1.7).toFixed(1)} MB</td>
+      <td><div class="ops"><span class="op" data-act="contDetail" data-arg="${c.id}">详情</span></div></td></tr>`).join('')||`<tr><td colspan="8">${emptyHTML('无运行中容器','选定节点暂无运行容器')}</td></tr>`}</tbody></table></div>
+  </div>
+  <div class="footer-note"><span>指标来源：dockops-agent · 采集周期 15s</span><span>数据窗口：${labels[0]} - ${labels[labels.length-1]}</span></div>`);
+  const c1=$('#mc1'),c2=$('#mc2'),c3=$('#mc3'),c4=$('#mc4');
+  if(c1)lineChart(c1,{labels,height:200,maxY:100,unit:'%',series:[{name:'CPU',color:'#1677ff',values:seriesGen(seed,cfg[0],52,9)}]});
+  if(c2)lineChart(c2,{labels,height:200,maxY:100,unit:'%',series:[{name:'内存',color:'#13c2c2',values:seriesGen(seed+1,cfg[0],61,7)}]});
+  if(c3)lineChart(c3,{labels,height:200,maxY:120,yFmt:v=>Math.round(v),series:[{name:'读',color:'#fa8c16',values:seriesGen(seed+2,cfg[0],44,22,4,118),tipFmt:v=>v.toFixed(1)+' MB/s'},{name:'写',color:'#722ed1',values:seriesGen(seed+3,cfg[0],26,18,4,118),tipFmt:v=>v.toFixed(1)+' MB/s'}]});
+  if(c4)lineChart(c4,{labels,height:200,maxY:600,yFmt:v=>Math.round(v),series:[{name:'入',color:'#1677ff',values:seriesGen(seed+4,cfg[0],312,150,50,580),tipFmt:v=>v.toFixed(0)+' Mbps'},{name:'出',color:'#13c2c2',values:seriesGen(seed+5,cfg[0],186,90,50,580),tipFmt:v=>v.toFixed(0)+' Mbps'}]});
+  const s=$('.filter-bar .select');
+  if(s&&!s._bound){s._bound=1;s.addEventListener('selchange',e=>{MON.node=e.detail;renderMonitor()})}
+  const ma=$('#monAuto');if(ma)ma.onclick=()=>{ma.classList.toggle('on');toast(ma.classList.contains('on')?'success':'info',ma.classList.contains('on')?'自动刷新已开启':'自动刷新已暂停','采集周期 15 秒（原型演示）。')};
+}
+Object.assign(ACTIONS,{
+  monRange(a){MON.range=a;renderMonitor()},
+  toastStub(){toast('info','演示提示','排序维度切换为原型演示功能。')},
+});
+
+/* ============================================================ Page: Audit ============================================================ */
+const AS={range:'7d',user:'',type:'',result:''};
+function renderAudit(){
+  const days={'1d':1,'7d':7,'30d':30,'all':365}[AS.range];
+  const now=new Date(2026,10,25);
+  const rows=AUDIT.filter(a=>{
+    const d=new Date(a.time.replace(/-/g,'/'));
+    const inRange=(now-d)/864e5<=days;
+    return inRange&&(!AS.user||a.user===AS.user)&&(!AS.type||a.type===AS.type)&&(!AS.result||a.result===AS.result);
+  });
+  const trs=rows.map(a=>`<tr>
+    <td class="mono subtle" style="font-size:12px">${a.id}</td>
+    <td><div class="flex" style="gap:8px"><span class="avatar" style="width:22px;height:22px;font-size:10.5px">${a.user[0]}</span><b>${a.user}</b></div></td>
+    <td class="mono" style="font-size:12px">${a.node}</td>
+    <td><span class="tag ${a.type==='容器'?'info':a.type==='镜像'?'cy':a.type==='网络'?'gray':a.type==='卷'?'gray':a.type==='登录'?'warn':''}">${a.type}</span></td>
+    <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis">${esc(a.action)}</td>
+    <td>${a.result==='success'?'<span class="tag succ"><span class="tdot"></span>成功</span>':'<span class="tag err"><span class="tdot"></span>失败</span>'}</td>
+    <td class="subtle mono" style="font-size:12px">${a.time}</td>
+    <td><div class="ops"><span class="op" data-act="auditDetail" data-arg="${a.id}">详情</span></div></td></tr>`).join('');
+  $('#content').innerHTML=pageWrap('操作审计','操作审计','平台全部管理操作的完整留痕，满足合规审计要求。',
+  `<div class="filter-bar">
+    <div class="filter-item"><span class="fl">时间范围</span>${selHTML([{v:'1d',t:'近 24 小时'},{v:'7d',t:'近 7 天'},{v:'30d',t:'近 30 天'},{v:'all',t:'全部'}],'近 7 天',AS.range)}</div>
+    <div class="filter-item"><span class="fl">操作人</span>${selHTML([{v:'',t:'全部人员'}].concat([...new Set(AUDIT.map(a=>a.user))].map(u=>({v:u,t:u}))),'全部人员',AS.user)}</div>
+    <div class="filter-item"><span class="fl">操作类型</span>${selHTML([{v:'',t:'全部类型'},{v:'容器',t:'容器'},{v:'镜像',t:'镜像'},{v:'节点',t:'节点'},{v:'卷',t:'数据卷'},{v:'网络',t:'网络'},{v:'登录',t:'登录'}],'全部类型',AS.type)}</div>
+    <div class="filter-item"><span class="fl">结果</span>${selHTML([{v:'',t:'全部'},{v:'success',t:'成功'},{v:'error',t:'失败'}],'全部',AS.result)}</div>
+    <button class="btn btn-primary" data-act="asQuery">${icon('search',14)}查询</button>
+    <button class="btn btn-default" data-act="asReset">重置</button>
+    <div class="filter-spacer"></div>
+    <button class="btn btn-default" data-act="exportCsv">${icon('download',14)}导出</button>
+  </div>
+  <div class="card">
+    <div class="tbl-toolbar"><div class="flex"><span class="subtle">审计流水</span><span class="tb-count">${rows.length} 条记录 · 成功率 ${Math.round(rows.filter(r=>r.result==='success').length/Math.max(1,rows.length)*100)}%</span></div>
+    <div class="grow"></div><span class="subtle" style="font-size:11.5px">${icon('lock',11,2)} 记录不可篡改 · 保留 180 天</span></div>
+    <div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th>记录 ID</th><th>操作人</th><th>操作节点</th><th>对象类型</th><th>操作内容</th><th>结果</th><th>时间</th><th style="width:70px">操作</th></tr></thead>
+    <tbody>${trs||`<tr><td colspan="8">${emptyHTML('当前条件下没有审计记录','尝试扩大时间范围或清除筛选条件')}</td></tr>`}</tbody></table></div>
+    ${pgnHTML(rows.length,1,1)}</div>`);
+  const sels=$$('.filter-bar .select');
+  sels.forEach((s,i)=>{if(!s._bound){s._bound=1;s.addEventListener('selchange',e=>{AS[['range','user','type','result'][i]]=e.detail;renderAudit()})}});
+}
+Object.assign(ACTIONS,{
+  asQuery(){renderAudit();toast('info','查询完成',`当前条件匹配 ${AUDIT.filter(a=>(!AS.user||a.user===AS.user)&&(!AS.type||a.type===AS.type)&&(!AS.result||a.result===AS.result)).length} 条记录。`)},
+  asReset(){AS.range='7d';AS.user='';AS.type='';AS.result='';renderAudit()},
+  auditDetail(id){
+    const a=AUDIT.find(x=>x.id===id);if(!a)return;
+    let json='';
+    try{json=JSON.stringify(JSON.parse(a.params),null,2)}catch(e){json=a.params}
+    openModal({title:`${icon('file',17)}操作详情 · ${a.id}`,sub:`${a.user} · ${a.time}`,width:'640px',
+      content:`<div class="dlist full">
+      <div class="dl-item"><span class="dk">操作人</span><span class="dv">${a.user}</span></div>
+      <div class="dl-item"><span class="dk">操作节点</span><span class="dv mono">${a.node}</span></div>
+      <div class="dl-item"><span class="dk">对象类型</span><span class="dv">${a.type}</span></div>
+      <div class="dl-item"><span class="dk">操作内容</span><span class="dv">${esc(a.action)}</span></div>
+      <div class="dl-item"><span class="dk">结果</span><span class="dv">${a.result==='success'?'<span class="tag succ">成功</span>':'<span class="tag err">失败</span>'}</span></div>
+      <div class="dl-item"><span class="dk">客户端 IP</span><span class="dv mono">192.168.1.50</span></div></div>
+      <div class="form-sec-title" style="margin-top:16px">完整请求参数</div>
+      <div style="position:relative">
+      <pre class="mono" style="background:var(--term-bg);color:#7ee787;padding:14px 16px;border-radius:8px;font-size:12px;line-height:1.6;overflow:auto;max-height:220px">${esc(json)}</pre>
+      <span class="icon-btn" style="position:absolute;top:8px;right:8px;background:rgba(255,255,255,.08);color:#7ee787" data-copy title="复制 JSON">${icon('copy',14)}</span></div>`,
+      footer:`<button class="btn btn-primary" data-x1>关闭</button>`,
+      onMount(w){
+        w.querySelector('[data-x1]').onclick=()=>w._close();
+        w.querySelector('[data-copy]').onclick=()=>{
+          try{navigator.clipboard.writeText(json);toast('success','已复制','请求参数 JSON 已复制到剪贴板。')}
+          catch(e){toast('warning','复制失败','浏览器不支持剪贴板 API。')}
+        };
+      }});
+  },
+});
+
+/* ============================================================ Page: Settings ============================================================ */
+let SET_TAB='users';
+function renderSettings(){
+  const tabs=[{k:'users',t:'用户管理',n:USERS.length},{k:'roles',t:'权限角色',n:ROLES.length},{k:'repos',t:'仓库配置',n:REPOS.length}];
+  let panel='';
+  if(SET_TAB==='users'){
+    panel=`<div class="card">
+    <div class="tbl-toolbar"><div class="flex"><span class="subtle">平台用户</span><span class="tb-count">${USERS.length} 个账号</span></div>
+    <div class="grow"></div><button class="btn btn-primary btn-sm" data-act="userAdd">${icon('userplus',13)}新增用户</button></div>
+    <div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th>用户</th><th>角色</th><th>启用状态</th><th>创建时间</th><th style="width:130px">操作</th></tr></thead>
+    <tbody>${USERS.map(u=>`<tr>
+      <td><div class="flex" style="gap:10px"><span class="avatar" style="width:30px;height:30px;font-size:12px">${u.name[0]}</span><div><div style="font-weight:600">${u.name}</div><div class="cell-sub mono">${u.email}</div></div></div></td>
+      <td><span class="tag" style="background:${(ROLES.find(r=>r.name===u.role)||{color:'#8c8c8c'}).color}18;color:${(ROLES.find(r=>r.name===u.role)||{color:'#8c8c8c'}).color}">${u.role}</span></td>
+      <td><div class="switch-row"><span class="switch sm ${u.enabled?'on':''}" data-act="uSwitch" data-arg="${u.id}"></span><span class="subtle" style="font-size:12px">${u.enabled?'已启用':'已停用'}</span></div></td>
+      <td class="subtle mono" style="font-size:12px">${u.created}</td>
+      <td><div class="ops"><span class="op" data-act="userEdit" data-arg="${u.id}">编辑</span><span class="op dg" data-act="userDel" data-arg="${u.id}">删除</span></div></td></tr>`).join('')}</tbody></table></div>
+    ${pgnHTML(USERS.length,1,1)}</div>`;
+  }else if(SET_TAB==='roles'){
+    panel=`<div class="grid-4">${ROLES.map(r=>`
+      <div class="card card-pad">
+        <div class="flexb mb12"><b style="font-size:14px;display:flex;align-items:center;gap:8px"><span style="width:9px;height:9px;border-radius:3px;background:${r.color};display:inline-block"></span>${r.name}</b>
+        <span class="tag gray">${r.members} 人</span></div>
+        <div class="subtle" style="min-height:40px;font-size:12px;line-height:1.5">${r.desc}</div>
+        <div class="flex mt12" style="gap:8px">
+          <button class="btn btn-default btn-sm grow" data-act="roleView" data-arg="${r.id}">${icon('shield',13)}查看权限</button>
+          <button class="btn btn-default btn-sm" data-act="roleEditStub">${icon('edit',13)}</button></div>
+      </div>`).join('')}</div>
+      <div class="card card-pad mt16" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      ${icon('shield',18,1.8,)}<span class="subtle" style="flex:1">权限模型基于 RBAC：模块级权限点 + 环境级隔离（生产 / 预发 / 开发）。<b style="color:var(--text)">新角色</b>可从模板派生。</span>
+      <button class="btn btn-primary btn-sm" data-act="roleAdd">${icon('plus',13)}新建角色</button></div>`;
+  }else{
+    panel=`<div class="flex mb12" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+      <div><span class="subtle">私有镜像仓库 · ${REPOS.length} 个</span></div>
+      <button class="btn btn-primary btn-sm" data-act="repoAdd">${icon('plus',13)}新增仓库</button></div>
+    ${REPOS.map(r=>`<div class="card card-pad mb12" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;${r.enabled?'':'opacity:.62'}">
+      <span class="stat-ic" style="--sc:#1677ff;background:var(--primary-bg);color:var(--primary);width:34px;height:34px">${icon('globe',17)}</span>
+      <div class="grow" style="min-width:220px">
+        <div class="mono" style="font-size:13px;font-weight:600">${r.url}</div>
+        <div class="subtle" style="font-size:12px;margin-top:3px">${r.name} · 账号 ${r.user} · 接入于 ${r.created}</div></div>
+      <div class="switch-row"><span class="switch sm ${r.enabled?'on':''}" data-act="rSwitch" data-arg="${r.id}"></span><span class="subtle" style="font-size:12px">${r.enabled?'已启用':'已停用'}</span></div>
+      <div class="flex gap4"><span class="icon-btn" title="测试连通" data-act="repoTest" data-arg="${r.id}">${icon('refresh',15)}</span><span class="icon-btn" title="编辑" data-act="repoEdit" data-arg="${r.id}">${icon('edit',15)}</span><span class="icon-btn danger" title="删除" data-act="repoDel" data-arg="${r.id}">${icon('trash',15)}</span></div>
+    </div>`).join('')}`;
+  }
+  $('#content').innerHTML=pageWrap('系统设置','系统设置','用户、角色权限与镜像仓库的平台级配置。','',
+    `<div class="tabs" style="background:var(--card-bg);border-bottom-color:var(--card-border);padding:0 8px;border-radius:8px 8px 0 0;border:1px solid var(--card-border)">
+      ${tabs.map(t=>`<span class="t-item ${SET_TAB===t.k?'on':''}" data-act="setTab" data-arg="${t.k}">${t.t}<span class="t-badge">${t.n}</span></span>`).join('')}</div>`)+
+    `<div class="card" style="border-top:none;border-radius:0 0 8px 8px">${panel?'<div class="card-body" style="padding:16px">'+panel+'</div>':''}</div>`;
+}
+Object.assign(ACTIONS,{
+  setTab(a){SET_TAB=a;renderSettings()},
+  uSwitch(id){const u=USERS.find(x=>x.id===id);u.enabled=!u.enabled;renderSettings();toast(u.enabled?'success':'warning',u.enabled?'用户已启用':'用户已停用',`账号 ${u.name} ${u.enabled?'已恢复登录权限':'已禁止登录'}（原型演示）。`)},
+  userDel(id){const u=USERS.find(x=>x.id===id);
+    confirmDialog({title:'删除用户',danger:true,okText:'删除用户',
+      content:`确认删除用户 <b>${u.name}</b>（${u.email}）？<br><span style="font-size:12px;color:var(--text-3)">该账号的审计记录将保留。</span>`,
+      onOk(){USERS.splice(USERS.indexOf(u),1);renderSettings();toast('success','用户已删除',`${u.name} 已从平台移除。`)}})},
+  userAdd(){openUserForm(null)},
+  userEdit(id){openUserForm(USERS.find(u=>u.id===id))},
+  roleView(id){const r=ROLES.find(x=>x.id===id);
+    const mods=[['节点管理',['查看','SSH 连接','编辑','删除']],['容器管理',['查看','启停 / 重启','终端','删除','创建']],['镜像与仓库',['查看','拉取','删除','推送']],['存储与网络',['查看','创建','删除']],['监控与审计',['查看','导出']],['系统管理',['用户管理','角色管理','系统设置']]];
+    const budget={'系统管理员':6,'运维工程师':5,'开发工程师':4,'只读访客':2}[r.name]||3;
+    openModal({title:`${icon('shield',17)}角色权限 · ${r.name}`,sub:r.desc,width:'680px',
+      content:`<div class="perm-grid">${mods.map((m,mi)=>`
+        <div class="perm-cell"><div class="pc-t"><span style="width:8px;height:8px;border-radius:2px;background:${r.color};display:inline-block"></span>${m[0]}</div>
+        ${m[1].map((p,pi)=>`<div class="perm-line"><span class="cbx ${mi<budget?'on':''}"></span>${p}</div>`).join('')}</div>`).join('')}</div>
+        <div class="subtle mt12" style="font-size:11.5px">${icon('infoc',11,2)} 灰色模块表示该角色在当前环境未授权；权限变更需要两名系统管理员复核。</div>`,
+      footer:`<span class="fl">${r.members} 名成员使用此角色</span><button class="btn btn-default" data-x1>取消</button><button class="btn btn-primary" data-x2>保存调整</button>`,
+      onMount(w){
+        w.querySelectorAll('.perm-line .cbx').forEach(c=>c.onclick=()=>c.classList.toggle('on'));
+        w.querySelector('[data-x1]').onclick=()=>w._close();
+        w.querySelector('[data-x2]').onclick=e=>btnLoading(e.target,1200,()=>{w._close();toast('success','权限已更新',`角色「${r.name}」的权限矩阵已保存并即时生效。`)});
+      }});
+  },
+  roleEditStub(){toast('info','演示提示','角色编辑为原型演示功能。')},
+  roleAdd(){toast('info','演示提示','新建角色为原型演示功能，可从现有角色派生。')},
+  rSwitch(id){const r=REPOS.find(x=>x.id===id);r.enabled=!r.enabled;renderSettings();toast(r.enabled?'success':'warning',r.enabled?'仓库已启用':'仓库已停用',`${r.url} ${r.enabled?'已恢复用于拉取/推送':'已停止使用'}`)},
+  repoTest(id){const r=REPOS.find(x=>x.id===id);toast(r.enabled?'info':'warning','正在测试连通',`ping ${r.url} …`);setTimeout(()=>{r.enabled?toast('success','连通正常',`${r.url} API v2 响应 87ms，认证有效。`):toast('error','连通失败',`${r.url} 已停用或不可达。`)},1400)},
+  repoEdit(id){openRepoForm(REPOS.find(r=>r.id===id))},
+  repoDel(id){const r=REPOS.find(x=>x.id===id);
+    confirmDialog({title:'删除仓库配置',danger:true,okText:'删除',
+      content:`确认删除仓库 <b>${r.url}</b> 的接入配置？<br><span style="font-size:12px;color:var(--text-3)">已缓存镜像不受影响。</span>`,
+      onOk(){REPOS.splice(REPOS.indexOf(r),1);renderSettings();toast('success','仓库已删除',`${r.url} 的配置已移除。`)}})},
+  repoAdd(){openRepoForm(null)},
+});
+function openUserForm(u){
+  openModal({title:u?`编辑用户 · ${u.name}`:'新增用户',sub:u?'调整账号信息与权限':'创建新的平台账号',width:'480px',
+    content:`
+    <div class="form-item req"><label class="f-label">用户名</label><input class="input" id="ufName" value="${u?esc(u.name):''}" placeholder="真实姓名"><div class="f-err">请输入用户名</div></div>
+    <div class="form-item ${u?'':'req'}"><label class="f-label">${u?'重置密码':'初始密码'}</label><input class="input mono" id="ufPwd" placeholder="${u?'留空表示不修改':'至少 8 位，含大小写字母'}" type="password"><div class="f-err">密码至少 8 位，包含大小写字母</div></div>
+    <div class="form-item"><label class="f-label">邮箱</label><input class="input mono" value="${u?esc(u.email):''}" placeholder="name@dockops.io"></div>
+    <div class="form-item"><label class="f-label">角色</label>${selHTML(ROLES.map(r=>({v:r.name,t:r.name})).map(o=>({v:o.v,t:o.t})),'选择角色',u?u.role:'运维工程师')}
+    <div class="form-item"><label class="f-label">账号状态</label><div class="switch-row">${switchHTML(u?u.enabled:true)}<span class="subtle" style="font-size:12px">启用后可登录平台</span></div></div>`,
+    footer:`<button class="btn btn-default" data-uf-cancel>取消</button><button class="btn btn-primary" data-uf-ok>${u?'保存修改':'创建用户'}</button>`,
+    onMount(w){
+      w.querySelector('[data-uf-cancel]').onclick=()=>w._close();
+      w.querySelectorAll('.switch').forEach(sw=>sw.onclick=()=>sw.classList.toggle('on'));
+      w.querySelector('[data-uf-ok]').onclick=e=>{
+        const name=w.querySelector('#ufName');
+        name.classList.toggle('err',!name.value.trim());
+        name.parentElement.querySelector('.f-err').classList.toggle('show',!name.value.trim());
+        if(!name.value.trim()){toast('warning','表单校验未通过','请输入用户名。');return}
+        btnLoading(e.target,1300,()=>{
+          if(u){u.name=name.value;toast('success','用户已更新',`账号 ${u.name} 的信息已保存。`)}
+          else{USERS.push({id:'u'+Date.now(),name:name.value,role:'运维工程师',email:'new@dockops.io',enabled:true,created:'2026-11-25 10:00'});toast('success','用户已创建',`账号 ${name.value} 已创建（初始密码已发送至邮箱）。`)}
+          w._close();if(location.hash==='#/settings')renderSettings();
+        });
+      };
+    }});
+}
+function openRepoForm(r){
+  openModal({title:r?`编辑仓库 · ${r.name}`:'新增私有仓库',sub:'接入认证信息用于镜像拉取与推送',width:'500px',
+    content:`
+    <div class="form-item req"><label class="f-label">仓库地址</label><input class="input mono" id="rfUrl" placeholder="如 harbor.corp.io 或 registry.local" value="${r?esc(r.url):''}"><div class="f-err">请输入仓库地址</div></div>
+    <div class="form-item"><label class="f-label">备注名称</label><input class="input" id="rfName" placeholder="如 总部 Harbor" value="${r?esc(r.name):''}"></div>
+    <div class="row-flex">
+    <div class="form-item"><label class="f-label">账号</label><input class="input mono" value="${r?esc(r.user):''}" placeholder="svc-account"></div>
+    <div class="form-item"><label class="f-label">密码 / Token</label><input class="input mono" type="password" placeholder="access token（已加密存储）"></div></div>
+    <div class="form-item"><label class="f-label">启用</label><div class="switch-row">${switchHTML(r?r.enabled:true)}<span class="subtle" style="font-size:12px">作为默认拉取仓库</span></div></div>
+    <div class="warn-strip" style="margin:0">${icon('lock',14,1.8)}<span>凭证使用 AES-256-GCM 加密存储，仅代理进程可解密调用。</span></div>`,
+    footer:`<button class="btn btn-default" data-rf-cancel>取消</button><button class="btn btn-primary" data-rf-ok>${r?'保存修改':'接入仓库'}</button>`,
+    onMount(w){
+      w.querySelector('[data-rf-cancel]').onclick=()=>w._close();
+      w.querySelectorAll('.switch').forEach(sw=>sw.onclick=()=>sw.classList.toggle('on'));
+      w.querySelector('[data-rf-ok]').onclick=e=>{
+        const url=w.querySelector('#rfUrl');
+        url.classList.toggle('err',!url.value.trim());
+        url.parentElement.querySelector('.f-err').classList.toggle('show',!url.value.trim());
+        if(!url.value.trim()){toast('warning','表单校验未通过','请输入仓库地址。');return}
+        btnLoading(e.target,1500,()=>{
+          if(r){r.url=url.value;toast('success','仓库已更新',`${url.value} 的配置已保存。`)}
+          else{REPOS.push({id:'reg'+Date.now(),url:url.value,name:w.querySelector('#rfName').value||'新仓库',user:'svc-account',enabled:true,created:'2026-11-25 10:00'});toast('success','仓库接入成功',`${url.value} 认证通过，已加入仓库列表。`)}
+          w._close();if(location.hash==='#/settings')renderSettings();
+        });
+      };
+    }});
+}
+/* ============================================================ Router / Skeleton / Init ============================================================ */
+const ROUTES={
+  dashboard:{t:'概览仪表盘',render:renderDashboard},
+  nodes:{t:'节点管理',render:renderNodes},
+  containers:{t:'容器管理',render:renderContainers},
+  images:{t:'镜像管理',render:renderImages},
+  volumes:{t:'数据卷管理',render:renderVolumes},
+  networks:{t:'网络管理',render:renderNetworks},
+  monitor:{t:'监控中心',render:renderMonitor},
+  audit:{t:'操作审计',render:renderAudit},
+  settings:{t:'系统设置',render:renderSettings}
+};
+function curRoute(){const k=(location.hash||'').replace('#/','');return ROUTES[k]?k:'dashboard'}
+function renderCurrent(){ROUTES[curRoute()].render();initSelects()}
+function skeletonFor(k){
+  if(k==='dashboard')return skelStats()+`<div class="dash-two"><div class="skel" style="height:330px;border-radius:8px"></div><div class="skel" style="height:330px;border-radius:8px"></div></div><div class="skel" style="height:300px;border-radius:8px"></div>`;
+  if(k==='monitor')return skelFilter()+`<div class="grid-4">${'<div class="skel" style="height:230px;border-radius:8px"></div>'.repeat(4)}</div><div class="skel" style="height:300px;border-radius:8px;margin-top:16px"></div>`;
+  if(k==='settings')return `<div class="skel" style="height:44px;border-radius:8px;margin-bottom:16px"></div><div class="skel" style="height:320px;border-radius:8px"></div>`;
+  return skelFilter()+skelTbl(7);
+}
+let NAV_TIMER=null;
+function navigate(){
+  const k=curRoute();
+  $('#sideMenu').innerHTML=buildMenu(k);
+  document.title='DockOps · '+ROUTES[k].t;
+  $('#modalRoot').innerHTML='';
+  closeAllPops();
+  $('#content').innerHTML=skeletonFor(k);
+  clearTimeout(NAV_TIMER);
+  NAV_TIMER=setTimeout(()=>{ROUTES[k].render();initSelects()},460);
+}
+window.addEventListener('hashchange',navigate);
+Object.assign(ACTIONS,{
+  nav(a){if('#/'+a!==location.hash)location.hash='#/'+a},
+  toggleFold(){$('#app').classList.toggle('folded')},
+  toggleTheme(){applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark')},
+  pg(a){CS.page=+a;renderContainers()},
+  'pg-prev'(){if(CS.page>1){CS.page--;renderContainers()}},
+  'pg-next'(){if(CS.page<Math.ceil(csFiltered().length/CS.perPage)){CS.page++;renderContainers()}},
+  'pg-jump'(){toast('info','演示提示','自定义每页条数为原型演示功能。')},
+  openProfile(){
+    openModal({title:`${icon('user',17)}个人设置`,sub:'chen.ops@dockops.io',width:'460px',
+      content:`
+      <div class="flex mb12" style="gap:12px"><span class="avatar" style="width:44px;height:44px;font-size:16px">陈</span><div><b style="font-size:14px">陈运维</b><div class="subtle" style="font-size:12px;margin-top:2px">系统管理员 · 2FA 已开启</div></div></div>
+      <div class="form-item"><label class="f-label">显示昵称</label><input class="input" value="陈运维"></div>
+      <div class="form-item"><label class="f-label">默认主题</label>${selHTML([{v:'light',t:'浅色 · 明亮'},{v:'dark',t:'深色 · 夜间运维'}],'浅色 · 明亮',document.documentElement.dataset.theme==='dark'?'dark':'light')}</div>
+      <div class="form-item"><label class="f-label">偏好</label>
+        <div class="switch-row"><span class="switch on"></span><span class="subtle" style="font-size:12px">终端默认深色背景</span></div>
+        <div class="switch-row mt8"><span class="switch"></span><span class="subtle" style="font-size:12px">操作前二次确认</span></div></div>`,
+      footer:`<button class="btn btn-default" data-pp-cancel>取消</button><button class="btn btn-primary" data-pp-ok>保存设置</button>`,
+      onMount(w){
+        w.querySelectorAll('.switch').forEach(sw=>sw.onclick=()=>sw.classList.toggle('on'));
+        w.querySelector('[data-pp-cancel]').onclick=()=>w._close();
+        w.querySelector('[data-pp-ok]').onclick=e=>btnLoading(e.target,1100,()=>{w._close();toast('success','设置已保存','个人偏好已更新（原型演示）。')});
+      }});
+  },
+  openProfile2(){toast('info','演示提示','偏好配置与个人设置内容一致，为原型演示占位。')},
+  logout(){
+    confirmDialog({title:'退出登录',okText:'安全退出',
+      content:'确定要退出当前会话吗？<br><span style="font-size:12px;color:var(--text-3)">未保存的表单内容将丢失，退出后需重新进行 2FA 认证。</span>',
+      onOk(){toast('success','已退出登录','会话已安全终止（原型演示，界面保持可用）。')}});
+  },
+});
+/* ---- topbar: theme / notify / search ---- */
+function applyTheme(t){
+  document.documentElement.dataset.theme=t;
+  try{localStorage.setItem('dockops-theme',t)}catch(e){}
+  $('#themeBtn').innerHTML=icon(t==='dark'?'sun':'moon',18);
+  $('#themeBtn').title=t==='dark'?'切换到浅色主题':'切换到深色主题';
+}
+function toggleNotifPanel(){
+  const pop=$('#notifPop');
+  if(pop.classList.contains('open')){pop.classList.remove('open');return}
+  const r=$('#notifBtn').getBoundingClientRect();
+  pop.style.top=(r.bottom+10)+'px';
+  pop.style.left=Math.max(8,r.right-340)+'px';
+  pop.className='pop notif-pop open';
+  pop.innerHTML=`<div class="pop-head">通知<span class="sub">${NOTIFS.length} 条未读</span><span class="link" style="font-size:12px" data-act="toastStub">全部已读</span></div>
+  ${NOTIFS.map(n=>`<div class="notif-item">
+    <div class="n-ic" style="background:${n.type==='error'?'var(--error-bg);color:var(--error)':n.type==='warning'?'var(--warning-bg);color:#d48806':'var(--success-bg);color:var(--success)'}">${icon(n.type==='error'?'alertc':n.type==='warning'?'alertc':n.type==='success'?'checkc':'infoc',15)}</div>
+    <div class="grow"><div class="n-t">${n.title}</div><div class="n-d">${n.desc}</div><div class="n-time">${n.time}</div></div></div>`).join('')}
+  <div class="pop-item" style="justify-content:center;font-weight:500" data-act="toastStub">进入消息中心</div>`;
+}
+function searchRender(){
+  const kw=$('#gSearchInput').value.trim().toLowerCase();
+  const pop=$('#searchPop');
+  if(!kw){pop.classList.remove('open');return}
+  const pages=MENU.flatMap(g=>g.items).filter(i=>i.t.toLowerCase().includes(kw));
+  const conts=CONTAINERS.filter(c=>c.name.toLowerCase().includes(kw)||c.id.toLowerCase().includes(kw)).slice(0,4);
+  const nodes=NODES.filter(n=>n.name.toLowerCase().includes(kw)||n.ip.includes(kw)).slice(0,3);
+  const imgs=IMAGES.filter(i=>(i.name+':'+i.tag).toLowerCase().includes(kw)).slice(0,3);
+  const grp=(t,items)=>items.length?`<div class="sr-group">${t}</div>${items.join('')}`:'';
+  const body=grp('页面',pages.map(p=>`<div class="sr-item" data-act="srGo" data-arg="page:${p.k}">${icon(p.ic,14)}<span>${p.t}</span><span class="sr-sub">页面</span></div>`))
+    +grp('容器',conts.map(c=>`<div class="sr-item" data-act="srGo" data-arg="cont:${c.id}">${icon('box',14)}<span>${c.name}</span><span class="sr-sub mono">${c.node} · ${c.status==='running'?'运行中':'停止'}</span></div>`))
+    +grp('节点',nodes.map(n=>`<div class="sr-item" data-act="srGo" data-arg="node:${n.id}">${icon('server',14)}<span>${n.name}</span><span class="sr-sub mono">${n.ip}</span></div>`))
+    +grp('镜像',imgs.map(i=>`<div class="sr-item" data-act="srGo" data-arg="img:${esc(i.name+':'+i.tag)}">${icon('layers',14)}<span class="mono" style="font-size:12.5px">${i.name}:${i.tag}</span><span class="sr-sub mono">${i.node}</span></div>`));
+  const r=$('#gSearchWrap').getBoundingClientRect();
+  pop.style.top=(r.bottom+10)+'px';
+  pop.style.left=Math.max(8,r.left)+'px';
+  pop.className='pop search-pop open';
+  pop.innerHTML=body||`<div style="padding:18px 14px;text-align:center"><div class="subtle" style="font-size:13px">没有找到与「${esc(kw)}」相关的结果</div><div class="subtle" style="font-size:11.5px;margin-top:5px">试试搜索容器、节点或镜像名称</div></div>`;
+}
+Object.assign(ACTIONS,{
+  toggleNotif(){toggleNotifPanel()},
+  toggleUser(){$('#userPop').classList.toggle('open')},
+  srGo(a){
+    $('#searchPop').classList.remove('open');
+    const [type,id]=a.split(':');
+    if(type==='page'){location.hash='#/'+id}
+    else if(type==='cont'){location.hash='#/containers';setTimeout(()=>toast('info','已定位容器',`列表中的 ${CONTAINERS.find(c=>c.id===id)?.name}（${id.slice(0,12)}）即搜索目标。`),700)}
+    else if(type==='node'){location.hash='#/nodes';setTimeout(()=>openNodeDetail(id),700)}
+    else if(type==='img'){location.hash='#/images'}
+    $('#gSearchInput').value='';
+  },
+});
+/* ---- global click delegation ---- */
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-act]');
+  if(!el)return;
+  const act=el.dataset.act;
+  if(ACTIONS[act]){
+    if(el.disabled)return;
+    ACTIONS[act](el.dataset.arg,el,e);
+  }
+});
+/* ---- init ---- */
+(function init(){
+  $('#foldBtn').innerHTML=icon('menu',18);
+  $('#notifBtn').innerHTML=icon('bell',18)+'<span class="dot"></span>';
+  $('#userChev').innerHTML=icon('chevdown',12,2.2);
+  $('#gSearchIc').innerHTML=icon('search',14);
+  $('#themeBtn').innerHTML=icon('moon',18);
+  $('.logo-mark').innerHTML=`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>`;
+  let theme='light';
+  try{theme=localStorage.getItem('dockops-theme')||'light'}catch(e){}
+  applyTheme(theme);
+  const inp=$('#gSearchInput');
+  inp.addEventListener('input',searchRender);
+  inp.addEventListener('focus',searchRender);
+  document.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&(e.key==='k'||e.key==='K')){e.preventDefault();inp.focus();inp.select()}
+    if(e.key==='Escape'){$('#searchPop').classList.remove('open');$('#notifPop').classList.remove('open');$('#userPop').classList.remove('open')}
+  });
+  if(innerWidth<1500)$('#app').classList.add('folded');
+  if(!location.hash)location.hash='#/dashboard';
+  navigate();
+  setTimeout(()=>{toast('info','欢迎回来，陈运维','当前集群 5 个节点中有 1 个离线（dev-node-02）。')},900);
+})();
+
+</script>
+</body>
+</html>
