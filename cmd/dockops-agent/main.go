@@ -24,6 +24,9 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	// 把 IANA 时区库嵌入二进制（约 450KB）：agent 运行镜像不安装 tzdata，
+	// TZ=Asia/Shanghai 才能真正生效（否则 Go 找不到 zoneinfo 回退 UTC）。
+	_ "time/tzdata"
 
 	"github.com/cliffdev/dockops/internal/agent"
 )

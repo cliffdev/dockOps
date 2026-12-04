@@ -163,7 +163,7 @@ onMounted(load)
               <td class="mono subtle" style="font-size:11.5px">{{ r.client_ip }}</td>
               <td class="ops"><button class="op pri" @click="openDetail(r)"><Icon name="eye" :size="12" />详情</button></td>
             </tr>
-            <tr v-if="!paged.length"><td colspan="10"><div class="empty"><div class="e-t">暂无符合条件的审计记录</div><div class="e-d">调整筛选条件后重试</div></div></td></tr>
+            <tr v-if="!paged.length"><td colspan="10"><div class="empty"><Icon name="file" :size="34" class="e-ic" /><div class="e-t">暂无符合条件的审计记录</div><div class="e-d">调整筛选条件后重试</div></div></td></tr>
           </tbody>
         </table>
       </div>

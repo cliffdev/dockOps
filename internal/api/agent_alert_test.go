@@ -40,7 +40,7 @@ func TestAgentMetricsAlertCarriesNodeName(t *testing.T) {
 	notifySvc := notify.NewService(repo, nil)
 
 	handler := agentMetricsHandler(monitor.NewService(10), notifySvc, nil, nil,
-		func(ctx context.Context, id int64) (string, error) { return "prod-01", nil })
+		func(ctx context.Context, id int64) (string, error) { return "prod-01", nil }, nil)
 
 	// 磁盘 90% > 80% 阈值，应触发 disk_watermark。
 	body := fmt.Sprintf(`{"version":"1.0.0","cpu":12.5,"mem_total":1000,"mem_used":500,`+

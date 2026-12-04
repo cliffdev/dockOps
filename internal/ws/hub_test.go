@@ -241,6 +241,52 @@ func TestTermForwardsInputAndResize(t *testing.T) {
 	}
 }
 
+// 终端会话期间客户端心跳 {"ch":"ping"} 必须原地应答，不得作为 stdin 注入
+// shell（此前每 25s 出现一次 ping 字符串污染终端输入）。
+func TestTermPingNotInjectedIntoStdin(t *testing.T) {
+	exec := newFakeExec()
+	resolver := &fakeResolver{nodeIDs: map[string]int64{"prod-node-01": 1}, running: map[string]bool{"aaa": true}}
+	hub := allowAllPerms(NewHub(goodAuth, resolver, func(ctx context.Context, nodeID int64, c string, cols, rows int) (ExecSession, error) {
+		return exec, nil
+	}, nil))
+
+	c1, c2 := newPipeConn()
+	go func() { _ = hub.Serve(context.Background(), c1, "tok") }()
+
+	c2.WriteMessage(1, []byte(`{"ch":"term","node":"prod-node-01","container":"aaa","cols":120,"rows":32}`))
+	time.Sleep(50 * time.Millisecond) // let session establish
+
+	c2.WriteMessage(1, []byte(`{"ch":"ping"}`))
+	time.Sleep(100 * time.Millisecond)
+
+	// ping 必须得到 pong 应答
+	sawPong := false
+	deadline := time.Now().Add(2 * time.Second)
+	_ = c2.r.SetReadDeadline(deadline)
+	for time.Now().Before(deadline) && !sawPong {
+		mt, data, err := c2.ReadMessage()
+		if err != nil {
+			break
+		}
+		if mt == 1 {
+			var p PingFrame
+			if json.Unmarshal(data, &p) == nil && p.Ch == "pong" {
+				sawPong = true
+			}
+		}
+	}
+	if !sawPong {
+		t.Error("ping during active terminal should still be answered with pong")
+	}
+
+	// 且不得写入 exec stdin
+	exec.mu.Lock()
+	defer exec.mu.Unlock()
+	if len(exec.written) != 0 {
+		t.Errorf("ping frame must not be injected into terminal stdin: %q", exec.written)
+	}
+}
+
 func TestTermContainerNotRunningWarns(t *testing.T) {
 	resolver := &fakeResolver{nodeIDs: map[string]int64{"n": 1}, running: map[string]bool{"aaa": false}}
 	hub := allowAllPerms(NewHub(goodAuth, resolver, func(ctx context.Context, nodeID int64, c string, cols, rows int) (ExecSession, error) {

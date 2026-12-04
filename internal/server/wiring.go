@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/cliffdev/dockops/internal/auth"
@@ -11,8 +12,9 @@ import (
 
 // wsAuthFunc verifies the ?token= credential for the websocket endpoint.
 // Only access tokens may open a WS session; refresh tokens are for
-// /auth/refresh and must not be usable here (C6).
-func wsAuthFunc(jwtMgr *auth.JWTManager) ws.AuthFunc {
+// /auth/refresh and must not be usable here (C6). 阶段十八：revoked access
+// tokens are rejected here too (the HTTP middleware already checks).
+func wsAuthFunc(jwtMgr *auth.JWTManager, sessions *auth.SessionStore) ws.AuthFunc {
 	return func(token string) (int64, string, error) {
 		claims, err := jwtMgr.Verify(token)
 		if err != nil {
@@ -20,6 +22,9 @@ func wsAuthFunc(jwtMgr *auth.JWTManager) ws.AuthFunc {
 		}
 		if claims.Type != auth.TokenTypeAccess {
 			return 0, "", auth.ErrAccessTokenRequired
+		}
+		if sessions != nil && sessions.IsRevoked(claims.ID) {
+			return 0, "", errors.New("token revoked")
 		}
 		// T4.4: prefer the stable role code so WS checkers hit the
 		// code-keyed matrix (envsByCode/permsByCode); fall back to the

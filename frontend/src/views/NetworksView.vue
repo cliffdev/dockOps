@@ -188,6 +188,7 @@ onMounted(() => { load(); loadNodes() })
             </tr>
             <tr v-if="!rows.length"><td colspan="10">
               <div class="empty">
+                <Icon name="network" :size="34" class="e-ic" />
                 <div class="e-t">暂无网络</div>
                 <div class="e-d">bridge 网络由 docker 自动创建；macvlan/ipvlan 需手动配置</div>
               </div>

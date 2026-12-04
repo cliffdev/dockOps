@@ -8,6 +8,7 @@ import Icon from '@/components/Icon.vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SecurityPanel from '@/components/SecurityPanel.vue'
+import { hostText } from '@/utils/nodeHost'
 import { APP_VERSION } from '@/version'
 
 const route = useRoute()
@@ -97,7 +98,7 @@ async function searchAPI(kw: string) {
       searchResults.value.conts = data.containers.map((c: any) => ({ t: c.name, sub: `${c.node} · ${c.status}`, icon: 'box', kind: 'cont' }))
     }
     if (data?.nodes) {
-      searchResults.value.nodes = data.nodes.map((n: any) => ({ t: n.name, sub: n.host || n.ip, icon: 'server', kind: 'node' }))
+      searchResults.value.nodes = data.nodes.map((n: any) => ({ t: n.name, sub: hostText(n.host) || n.ip, icon: 'server', kind: 'node' }))
     }
     if (data?.images) {
       searchResults.value.imgs = data.images.map((i: any) => ({ t: i.ref, sub: i.node, icon: 'layers', kind: 'img' }))
@@ -289,7 +290,7 @@ const currentLabel = computed(() =>
                 </div>
               </div>
               <div class="up-item" @click="userOpen = false; showSecurity = true">
-                <Icon name="user" :size="15" /> 安全设置 · 2FA
+                <Icon name="user" :size="15" /> 个人设置 · 密码 / 2FA
               </div>
               <div class="up-item" @click="userOpen = false; router.push({ name: 'settings' })">
                 <Icon name="sliders" :size="15" /> 系统设置
@@ -393,23 +394,6 @@ const currentLabel = computed(() =>
 .tb-btn { position: relative; width: 36px; height: 36px; border-radius: 7px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-2); transition: .15s; border: none; background: none; }
 .tb-btn:hover { background: var(--hover-bg); color: var(--text); }
 .tb-btn .dot { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--error); border: 1.5px solid var(--topbar-bg, var(--card-bg)); }
-
-/* notifications */
-.notif-wrap { position: relative; }
-.notif-pop { position: absolute; top: calc(100% + 8px); right: 0; width: 340px; background: var(--card-bg); border: 1px solid var(--card-border, var(--border)); border-radius: 8px; box-shadow: var(--shadow-2); z-index: 1100; padding: 6px; }
-.pop-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
-.pop-head .sub { font-size: 12px; color: var(--text-3); font-weight: 400; }
-.pop-head .link { margin-left: auto; font-size: 12px; color: var(--primary); cursor: pointer; font-weight: 500; }
-.notif-item { display: flex; gap: 10px; padding: 9px 10px; border-radius: 5px; }
-.notif-item:hover { background: var(--hover-bg); }
-.notif-item .n-ic { width: 30px; height: 30px; border-radius: 7px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.notif-item .grow { flex: 1; min-width: 0; }
-.notif-item .n-t { font-size: 12.5px; font-weight: 600; color: var(--text); }
-.notif-item .n-d { font-size: 11.5px; color: var(--text-2); margin-top: 2px; line-height: 1.5; }
-.notif-item .n-time { font-size: 11px; color: var(--text-3); margin-top: 4px; }
-.pop-item { padding: 8px 10px; font-size: 12.5px; color: var(--text-2); cursor: pointer; border-radius: 5px; }
-.pop-item:hover { background: var(--primary-bg); color: var(--primary); }
-.pop-item.center { text-align: center; font-weight: 500; border-top: 1px solid var(--border); margin-top: 4px; }
 
 /* user menu */
 .user-wrap { position: relative; }

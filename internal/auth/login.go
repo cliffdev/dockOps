@@ -69,6 +69,10 @@ type LoginService struct {
 	challengeCap int
 	challengeTTL time.Duration
 	mu           sync.Mutex
+	// 阶段十七 P1-1：LDAP/AD 登录（nil = 仅本地认证）。
+	ldap            LDAPAuthenticator
+	ldapProvisioner LDAPUserProvisioner
+	ldapDefaultRole string
 }
 
 // defaultChallengeTTL is the pending-2FA lifetime when configuration does not
@@ -99,6 +103,17 @@ func (s *LoginService) SetChallengeTTL(ttl time.Duration) {
 }
 
 // SetChallengeCapacity bounds the pending-2FA challenge table (M5).
+// SetLDAP wires directory authentication and first-login provisioning
+// (阶段十七 P1-1). authn nil disables LDAP login.
+func (s *LoginService) SetLDAP(authn LDAPAuthenticator, provisioner LDAPUserProvisioner, defaultRole string) {
+	if defaultRole == "" {
+		defaultRole = "viewer"
+	}
+	s.ldap = authn
+	s.ldapProvisioner = provisioner
+	s.ldapDefaultRole = defaultRole
+}
+
 func (s *LoginService) SetChallengeCapacity(n int) {
 	if n <= 0 {
 		n = defaultTokenCapacity
@@ -157,17 +172,48 @@ func (s *LoginService) Login(ctx context.Context, email, password, clientIP stri
 	if err != nil {
 		return nil, fmt.Errorf("lookup user: %w", err)
 	}
-	if user == nil {
-		return nil, ErrInvalidCredentials
-	}
-	if !user.Enabled {
+	if user != nil && !user.Enabled {
 		return nil, ErrUserDisabled
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+
+	localOK := false
+	if user != nil {
+		localOK = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) == nil
+	}
+
+	// 阶段十七 P1-1：本地校验失败或用户不存在时尝试 LDAP；LDAP 成功即
+	// 视为通过（首次登录自动建本地用户，默认只读角色）。本地密码永远优先，
+	// 避免目录故障把本地 admin 锁在门外。
+	if !localOK && s.ldap != nil {
+		ident, lerr := s.ldap.Authenticate(ctx, email, password)
+		if lerr != nil {
+			if errors.Is(lerr, ErrInvalidCredentials) {
+				return nil, ErrInvalidCredentials
+			}
+			return nil, lerr // 目录不可用：明确报错，不伪装成凭证错误
+		}
+		if user == nil {
+			if s.ldapProvisioner == nil {
+				return nil, ErrInvalidCredentials
+			}
+			user, err = s.ldapProvisioner.EnsureLDAPUser(ctx, ident.Email, ident.DisplayName, s.ldapDefaultRole)
+			if err != nil {
+				return nil, fmt.Errorf("provision ldap user: %w", err)
+			}
+			if user == nil {
+				return nil, ErrInvalidCredentials
+			}
+		}
+	} else if !localOK {
 		return nil, ErrInvalidCredentials
 	}
 
-	// If TOTP secret is set, require 2FA
+	return s.challengeOrTokens(user)
+}
+
+// challengeOrTokens issues a 2FA challenge when TOTP is enabled, otherwise
+// returns access/refresh tokens.
+func (s *LoginService) challengeOrTokens(user *UserRecord) (*LoginResult, error) {
 	if len(user.TOTPSecret) > 0 {
 		challengeID, err := generateChallengeID()
 		if err != nil {
@@ -186,7 +232,6 @@ func (s *LoginService) Login(ctx context.Context, email, password, clientIP stri
 			ChallengeID: challengeID,
 		}, nil
 	}
-
 	return s.issueTokens(user)
 }
 

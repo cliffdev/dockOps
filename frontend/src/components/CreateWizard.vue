@@ -23,6 +23,9 @@ interface WizardForm {
   workdir: string
   command: string[]
   restart: string
+  // 阶段十七：资源限额（0 = 不限额）
+  cpu_limit: number
+  mem_limit_mb: number
   mounts: { type: 'volume' | 'bind' | 'tmpfs'; source: string; target: string; mode: 'rw' | 'ro' }[]
   network: { mode: string; aliases: string[] }
 }
@@ -49,6 +52,7 @@ onMounted(async () => {
   // images: use prop when provided, else fetch from API
   if (props.images?.length) imageList.value = props.images
   await refreshSelectors()
+  await loadTemplates()
   // 预填（来自镜像页的「创建容器」）：只填镜像与节点，其余步骤仍由用户确认。
   if (props.prefillImage) {
     if (!imageList.value.includes(props.prefillImage)) {
@@ -60,6 +64,53 @@ onMounted(async () => {
   // 用户手册承诺「刷新不丢配置」：从最近一次草稿恢复；显式预填入口不覆盖。
   if (!props.prefillImage && !props.prefillNode) await restoreDraft()
 })
+
+// 阶段十七 P1-3：容器配置模板（团队共享，单容器）。
+const templateList = ref<{ id: number; name: string; payload: any }[]>([])
+const templateName = ref('')
+
+async function loadTemplates() {
+  try {
+    const res = await api.get('/api/v1/templates')
+    templateList.value = Array.isArray(res.data) ? res.data : []
+  } catch { /* 模板不可用不阻塞创建 */ }
+}
+
+/** 从模板带入步骤 2/3/4 的配置（名称/节点保持当前值）。 */
+function applyTemplate(id: number) {
+  const tpl = templateList.value.find(t => t.id === id)
+  if (!tpl || !tpl.payload) return
+  const p = tpl.payload
+  if (p.image) form.value.image = p.image
+  if (p.hostname) form.value.hostname = p.hostname
+  if (Array.isArray(p.ports)) form.value.ports = JSON.parse(JSON.stringify(p.ports))
+  if (Array.isArray(p.env_vars)) form.value.env_vars = JSON.parse(JSON.stringify(p.env_vars))
+  if (Array.isArray(p.mounts)) form.value.mounts = JSON.parse(JSON.stringify(p.mounts))
+  if (p.network && typeof p.network === 'object') {
+    form.value.network = { mode: p.network.mode || '', aliases: [...(p.network.aliases || [])] }
+  }
+  form.value.workdir = p.workdir || ''
+  if (Array.isArray(p.command)) form.value.command = [...p.command]
+  if (p.restart) form.value.restart = p.restart
+  form.value.cpu_limit = Number(p.cpu_limit) || 0
+  form.value.mem_limit_mb = Number(p.mem_limit_mb) || 0
+  pushToast('success', '已从模板带入配置')
+}
+
+/** 把当前向导配置存为模板（payload 与草稿同构）。 */
+async function saveAsTemplate() {
+  const name = templateName.value.trim()
+  if (name.length < 2) { pushToast('warning', '模板名至少 2 个字符'); return }
+  try {
+    const payload = { ...form.value, step: 4 }
+    await api.post('/api/v1/templates', { name, payload })
+    pushToast('success', '已保存为模板')
+    templateName.value = ''
+    await loadTemplates()
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '保存模板失败')
+  }
+}
 
 /** 打开向导时恢复当前用户最近一次草稿（按 updated_at）。 */
 async function restoreDraft() {
@@ -79,6 +130,8 @@ async function restoreDraft() {
     form.value.workdir = p.workdir || ''
     form.value.command = Array.isArray(p.command) ? p.command : []
     form.value.restart = p.restart || form.value.restart
+    form.value.cpu_limit = Number(p.cpu_limit) || 0
+    form.value.mem_limit_mb = Number(p.mem_limit_mb) || 0
     form.value.mounts = Array.isArray(p.mounts) ? p.mounts : []
     if (p.network && typeof p.network === 'object') {
       form.value.network = { mode: p.network.mode || '', aliases: p.network.aliases || [] }
@@ -121,7 +174,7 @@ const form = ref<WizardForm>({
   name: '', image: '', node_id: 0, hostname: '', step: 1,
   ports: [{ host: 8080, container: 80, protocol: 'tcp' }],
   env_vars: [{ k: 'TZ', v: 'Asia/Shanghai' }],
-  workdir: '', command: [], restart: 'unless-stopped',
+  workdir: '', command: [], restart: 'unless-stopped', cpu_limit: 0, mem_limit_mb: 0,
   mounts: [], network: { mode: '', aliases: [] },
 })
 
@@ -232,6 +285,10 @@ const summary = computed(() => {
     envCount: f.env_vars.filter(e => e.k).length,
     mountCount: f.mounts.length,
     aliases: f.network.aliases.filter(Boolean).join(', ') || '无',
+    limits: [
+      f.cpu_limit > 0 ? `${f.cpu_limit} 核 CPU` : '',
+      f.mem_limit_mb > 0 ? `${f.mem_limit_mb} MiB 内存` : '',
+    ].filter(Boolean).join(' / ') || '不限额',
   }
 })
 </script>
@@ -284,6 +341,15 @@ const summary = computed(() => {
               <option v-for="img in imageList" :key="img" :value="img">{{ img }}</option>
             </select>
             <div v-if="errors.image" class="f-err show">{{ errors.image }}</div>
+          </div>
+
+          <div class="form-item">
+            <label class="f-label">从模板开始（可选）</label>
+            <select class="input" @change="applyTemplate(Number(($event.target as HTMLSelectElement).value))">
+              <option value="0">不使用模板</option>
+              <option v-for="t in templateList" :key="t.id" :value="t.id">{{ t.name }}</option>
+            </select>
+            <div class="f-help mt8">模板由团队共享，带入镜像、端口、环境变量、挂载与限额；名称/节点仍由本次填写。</div>
           </div>
 
           <div class="form-item">
@@ -345,6 +411,19 @@ const summary = computed(() => {
               <option v-for="r in restartOptions" :key="r.v" :value="r.v">{{ r.t }}</option>
             </select>
           </div>
+
+          <div class="form-sec-title mt16">资源限额</div>
+          <div class="row-flex">
+            <div class="form-item">
+              <label class="f-label">CPU 限额（核）</label>
+              <input v-model.number="form.cpu_limit" type="number" min="0" step="0.1" class="input" placeholder="0 表示不限额，如 1.5" />
+            </div>
+            <div class="form-item">
+              <label class="f-label">内存限额（MiB）</label>
+              <input v-model.number="form.mem_limit_mb" type="number" min="0" step="64" class="input" placeholder="0 表示不限额，如 512" />
+            </div>
+          </div>
+          <div class="f-help mt8">限额写入 Docker HostConfig（NanoCpus/Memory），防止单容器耗尽宿主机资源。</div>
         </template>
 
         <!-- step 3: mounts -->
@@ -447,6 +526,15 @@ const summary = computed(() => {
             <div class="dl-item"><span class="dk">环境变量</span><span class="dv">{{ summary.envCount }} 项</span></div>
             <div class="dl-item"><span class="dk">挂载配置</span><span class="dv">{{ summary.mountCount }} 项</span></div>
             <div class="dl-item"><span class="dk">网络别名</span><span class="dv mono">{{ summary.aliases }}</span></div>
+            <div class="dl-item"><span class="dk">资源限额</span><span class="dv">{{ summary.limits }}</span></div>
+          </div>
+
+          <div class="form-item mt16">
+            <label class="f-label">保存为模板（可选）</label>
+            <div class="kv-row">
+              <input v-model="templateName" class="input" placeholder="模板名，如 nginx-standard" style="flex:1" />
+              <button class="btn btn-default btn-sm" @click="saveAsTemplate">存为模板</button>
+            </div>
           </div>
 
           <div class="f-help mt8">以上配置将随部署提交：后端在创建时执行端口冲突预检，网络与卷按步骤自动创建。</div>

@@ -10,6 +10,7 @@ import Terminal from '@/components/Terminal.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { pushToast } from '@/api/toast'
 import CreateWizard from '@/components/CreateWizard.vue'
+import LineChart from '@/components/LineChart.vue'
 import { useAuthStore } from '@/stores/auth'
 
 // M15: 写操作按服务端权限点隐藏（服务端仍是唯一安全边界）。
@@ -53,7 +54,31 @@ const detailTabs = [
   { key: 'net',   label: '网络' },
   { key: 'ports', label: '端口映射' },
   { key: 'env',   label: '环境变量' },
+  { key: 'files', label: '文件' },
 ]
+
+// 阶段十八：容器级指标历史（026 落库，7 天保留）。实时值来自 inspect
+// 的当前快照，曲线来自 /containers/{nodeId}/{id}/metrics 的桶聚合。
+const metricsRange = ref<'1h' | '6h' | '24h' | '7d'>('1h')
+const metricsData = ref<any>(null)
+const metricsLoading = ref(false)
+const metricsError = ref('')
+
+async function loadMetrics(r: ContainerRow | null, range = metricsRange.value) {
+  if (!r) return
+  metricsRange.value = range
+  metricsLoading.value = true
+  metricsError.value = ''
+  try {
+    const res = await api.get(`/api/v1/containers/${r.node_id}/${r.id}/metrics`, { params: { range } })
+    metricsData.value = (res.data as any)?.data || res.data || {}
+  } catch (e: any) {
+    metricsData.value = null
+    metricsError.value = e.response?.data?.error || '指标历史加载失败'
+  } finally {
+    metricsLoading.value = false
+  }
+}
 
 // logs/terminal modal
 const logRow = ref<ContainerRow | null>(null)
@@ -183,13 +208,81 @@ function exportCSV() {
 async function openDetail(r: ContainerRow) {
   detailRow.value = r
   detailTab.value = 'base'
+  metricsData.value = null
+  metricsError.value = ''
   await loadDetail(r, 'base')
+}
+
+// 阶段十七 P0-4：容器文件下载/上传（独立于 inspect Tab，不走 detail API）。
+const filePath = ref('/etc/hosts')
+const fileDest = ref('/tmp')
+const fileBusy = ref(false)
+const uploadFileInput = ref<File | null>(null)
+
+async function downloadContainerFile() {
+  const r = detailRow.value
+  if (!r || !filePath.value.trim()) return
+  fileBusy.value = true
+  try {
+    const res = await api.get(`/api/v1/containers/${r.node_id}/${r.id}/files`, {
+      params: { path: filePath.value.trim() },
+      responseType: 'blob',
+    })
+    const blob = new Blob([res.data], { type: 'application/x-tar' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = (filePath.value.split('/').filter(Boolean).pop() || 'container-file') + '.tar'
+    a.click()
+    URL.revokeObjectURL(url)
+    pushToast('success', '文件已打包为 tar 下载')
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '下载失败（路径是否存在？）')
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+function onFilePicked(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  uploadFileInput.value = input.files?.[0] || null
+}
+
+async function uploadContainerFile() {
+  const r = detailRow.value
+  const file = uploadFileInput.value
+  if (!r || !file || !fileDest.value.trim()) {
+    pushToast('warning', '请选择文件并填写目标目录')
+    return
+  }
+  fileBusy.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    await api.post(`/api/v1/containers/${r.node_id}/${r.id}/files`, fd, {
+      params: { path: fileDest.value.trim() },
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    pushToast('success', `已上传到 ${fileDest.value.trim()}/${file.name}`)
+    uploadFileInput.value = null
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '上传失败')
+  } finally {
+    fileBusy.value = false
+  }
 }
 
 async function loadDetail(r: ContainerRow, tab: string) {
   detailTab.value = tab
   detailLoading.value = true
   detailData.value = {}
+  if (tab === 'files') {
+    detailLoading.value = false
+    return
+  }
+  if (tab === 'stats') {
+    void loadMetrics(r)
+  }
   try {
     const res = await api.get(`/api/v1/containers/${r.node_id}/detail/${r.id}/${tab}`)
     detailData.value = res.data?.data || res.data || {}
@@ -281,6 +374,29 @@ const statsMemMB = computed(() => Number((detailData.value as any)?.memory_stats
 const statsMemLimit = computed(() => Number((detailData.value as any)?.memory_stats?.limit ?? 0))
 const statsMemPct = computed(() =>
   statsMemLimit.value > 0 ? (statsMemMB.value / (statsMemLimit.value / 1024 / 1024)) * 100 : 0)
+
+// 阶段十八：历史曲线数据（已按 15s/1m/5m/1h 桶聚合，点数有界）。
+const metricsHasData = computed(() => Boolean(metricsData.value?.has_data))
+const metricsLabels = computed<string[]>(() => (metricsData.value?.labels ?? []) as string[])
+const metricsCPUSeries = computed(() => [
+  { name: 'CPU', color: '#1677ff', values: ((metricsData.value?.cpu ?? []) as number[]) },
+])
+const metricsMemSeries = computed(() => [
+  {
+    name: '内存占用', color: '#13c2c2',
+    values: ((metricsData.value?.mem ?? []) as { used: number }[]).map((m) => Number(m?.used ?? 0) / 1048576),
+  },
+])
+const metricsNetSeries = computed(() => [
+  {
+    name: '接收', color: '#722ed1',
+    values: ((metricsData.value?.net ?? []) as { rx: number }[]).map((n) => Number(n?.rx ?? 0) / 1048576),
+  },
+  {
+    name: '发送', color: '#13c2c2', dash: true,
+    values: ((metricsData.value?.net ?? []) as { tx: number }[]).map((n) => Number(n?.tx ?? 0) / 1048576),
+  },
+])
 
 const allSelected = computed(() => rows.value.length > 0 && selected.value.length === rows.value.length)
 
@@ -411,6 +527,7 @@ const pageNums = computed(() => {
             </tr>
             <tr v-if="!rows.length"><td colspan="10">
               <div class="empty">
+                <Icon name="box" :size="34" class="e-ic" />
                 <div class="e-t">暂无符合条件的容器</div>
                 <div class="e-d">调整筛选条件，或点击「创建容器」部署新实例</div>
                 <button v-if="auth.can('containers:create')" class="btn btn-primary e-act" @click="wizardOpen = true">+ 创建容器</button>
@@ -455,7 +572,7 @@ const pageNums = computed(() => {
           <h3>容器终端 · {{ termRow.name }}</h3>
           <button class="close" @click="termRow = null">&times;</button>
         </div>
-        <div v-if="termError" class="empty"><div class="e-t">{{ termError }}</div></div>
+        <div v-if="termError" class="empty"><Icon name="alert-circle" :size="34" class="e-ic" /><div class="e-t">{{ termError }}</div></div>
         <div v-else class="dlg-body"><Terminal :node="termRow.node" :container="termRow.id" :running="!termRow.status.startsWith('Exited')" @error="termError = $event" /></div>
       </div>
     </div>
@@ -463,8 +580,8 @@ const pageNums = computed(() => {
     <!-- create wizard -->
     <CreateWizard v-if="wizardOpen" :nodes="nodes" :images="[]" :prefill-image="wizardImage" :prefill-node="wizardNode" @created="onCreated" @close="wizardOpen = false" />
 
-    <!-- detail drawer: 6 tabs -->
-    <div v-if="detailRow" class="overlay" @click.self="detailRow = null">
+    <!-- detail drawer: 6 tabs（右侧滑出，固定宽度） -->
+    <div v-if="detailRow" class="overlay drawer-mask" @click.self="detailRow = null">
       <div class="drawer card">
         <div class="dlg-head">
           <h3>容器详情 · {{ detailRow.name }}</h3>
@@ -496,8 +613,9 @@ const pageNums = computed(() => {
 
           <template v-else-if="detailTab === 'stats'">
             <div v-if="detailRow.status.startsWith('Exited')" class="empty">
+              <Icon name="activity" :size="34" class="e-ic" />
               <div class="e-t">容器未运行，暂无实时指标</div>
-              <div class="e-d">容器停止期间不产生资源指标。</div>
+              <div class="e-d">停止前的历史曲线仍可查看（保留 7 天）。</div>
             </div>
             <div v-else class="grid-2">
               <div class="card" style="padding:14px 16px">
@@ -515,11 +633,46 @@ const pageNums = computed(() => {
                 </div>
               </div>
             </div>
-            <div class="f-help" style="margin-top:10px">实时采样来自平台容器指标通道（15s 周期）；历史曲线请前往监控中心查看。</div>
+            <div class="f-help" style="margin-top:10px">实时采样来自平台容器指标通道（15s 周期）；历史样本每 15 秒落库，保留 7 天。</div>
+
+            <div class="card" style="padding:14px 16px;margin-top:12px">
+              <div class="flexb mb12">
+                <b style="font-size:13px">历史曲线</b>
+                <div class="seg">
+                  <span v-for="rg in (['1h', '6h', '24h', '7d'] as const)" :key="rg" class="si"
+                    :class="{ on: metricsRange === rg }" @click="loadMetrics(detailRow, rg)">{{ rg }}</span>
+                </div>
+              </div>
+              <div v-if="metricsLoading" class="loading">加载中…</div>
+              <div v-else-if="metricsError" class="alert-banner" style="background:var(--error-bg)">
+                <Icon name="alert-circle" :size="14" /> {{ metricsError }}
+                <span class="link" style="margin-left:auto" @click="loadMetrics(detailRow)">重试</span>
+              </div>
+              <div v-else-if="!metricsHasData" class="empty">
+                <Icon name="chart" :size="34" class="e-ic" />
+                <div class="e-t">暂无历史样本</div>
+                <div class="e-d">容器运行满 15 秒后开始落库；停止的容器原有样本保留 7 天。</div>
+              </div>
+              <template v-else>
+                <div class="chart-legend" style="justify-content:flex-end;margin-bottom:4px">
+                  <span class="lg" style="color:#1677ff"><i></i>CPU</span>
+                </div>
+                <LineChart :labels="metricsLabels" :series="metricsCPUSeries" :height="150" unit="%" :max-y="100" />
+                <div class="chart-legend" style="justify-content:flex-end;margin:8px 0 4px">
+                  <span class="lg" style="color:#13c2c2"><i></i>内存占用（MB）</span>
+                </div>
+                <LineChart :labels="metricsLabels" :series="metricsMemSeries" :height="150" unit="MB" />
+                <div class="chart-legend" style="justify-content:flex-end;margin:8px 0 4px">
+                  <span class="lg" style="color:#722ed1"><i></i>接收</span>
+                  <span class="lg" style="color:#13c2c2"><i></i>发送（MB/s）</span>
+                </div>
+                <LineChart :labels="metricsLabels" :series="metricsNetSeries" :height="150" unit="MB/s" />
+              </template>
+            </div>
           </template>
 
           <template v-else-if="detailTab === 'mount'">
-            <div v-if="!detailMounts.length" class="empty"><div class="e-t">该容器无挂载配置</div></div>
+            <div v-if="!detailMounts.length" class="empty"><Icon name="folder" :size="34" class="e-ic" /><div class="e-t">该容器无挂载配置</div></div>
             <div v-else class="tbl-wrap">
               <table class="tbl">
                 <thead><tr><th>类型</th><th>源</th><th>挂载到容器</th><th>权限</th></tr></thead>
@@ -536,7 +689,7 @@ const pageNums = computed(() => {
           </template>
 
           <template v-else-if="detailTab === 'net'">
-            <div v-if="!detailNetworks.length" class="empty"><div class="e-t">该容器未接入自定义网络</div><div class="e-d">仅使用默认 bridge 网络时此处为空</div></div>
+            <div v-if="!detailNetworks.length" class="empty"><Icon name="network" :size="34" class="e-ic" /><div class="e-t">该容器未接入自定义网络</div><div class="e-d">仅使用默认 bridge 网络时此处为空</div></div>
             <div v-else class="dlist">
               <div class="dl-item" v-for="(n, i) in detailNetworks" :key="i">
                 <span class="dk">网络 {{ n.name }}</span>
@@ -547,7 +700,7 @@ const pageNums = computed(() => {
           </template>
 
           <template v-else-if="detailTab === 'ports'">
-            <div v-if="!detailPorts.length" class="empty"><div class="e-t">该容器未发布端口</div></div>
+            <div v-if="!detailPorts.length" class="empty"><Icon name="ext" :size="34" class="e-ic" /><div class="e-t">该容器未发布端口</div></div>
             <div v-else class="tbl-wrap">
               <table class="tbl">
                 <thead><tr><th>宿主绑定</th><th>容器端口</th><th>协议</th></tr></thead>
@@ -562,8 +715,30 @@ const pageNums = computed(() => {
             </div>
           </template>
 
+          <template v-else-if="detailTab === 'files'">
+            <div class="form-item">
+              <label class="f-label">下载容器文件 / 目录</label>
+              <div class="kv-row">
+                <input v-model="filePath" class="input mono" placeholder="/etc/nginx/nginx.conf" style="flex:1" />
+                <button class="btn btn-primary btn-sm" :disabled="fileBusy" @click="downloadContainerFile">
+                  {{ fileBusy ? '处理中…' : '下载 tar' }}
+                </button>
+              </div>
+              <div class="f-help mt8">按 Docker archive 语义打包为 tar（目录亦可）；路径须为绝对路径。</div>
+            </div>
+            <div class="form-item mt16">
+              <label class="f-label">上传文件到容器</label>
+              <div class="kv-row">
+                <input class="input" type="file" @change="onFilePicked" style="flex:1" />
+                <input v-model="fileDest" class="input mono" placeholder="目标目录，如 /tmp" style="width:180px" />
+                <button class="btn btn-primary btn-sm" :disabled="fileBusy || !uploadFileInput" @click="uploadContainerFile">上传</button>
+              </div>
+              <div class="f-help mt8">浏览器上传单文件，服务端封装为 tar 后写入容器目标目录（覆盖同名文件）。</div>
+            </div>
+          </template>
+
           <template v-else-if="detailTab === 'env'">
-            <div v-if="!detailEnv.length" class="empty"><div class="e-t">该容器未设置环境变量</div></div>
+            <div v-if="!detailEnv.length" class="empty"><Icon name="sliders" :size="34" class="e-ic" /><div class="e-t">该容器未设置环境变量</div></div>
             <div v-else class="tbl-wrap">
               <table class="tbl">
                 <thead><tr><th>变量名</th><th>值</th></tr></thead>
@@ -638,12 +813,14 @@ const pageNums = computed(() => {
 .cbar .cv { font-size: 11px; color: var(--text-3); width: 40px; }
 .cbar.big .track { width: 100%; height: 10px; }
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 1500; }
+/* 详情抽屉：覆盖上面的居中对齐（scoped 与全局同权重，顺序后到） */
+.overlay.drawer-mask { justify-content: flex-end; align-items: stretch; padding: 0; }
 .dialog { display: flex; flex-direction: column; max-height: 88vh; }
-.dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 22px; border-bottom: 1px solid var(--border); }
+.dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 22px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .dlg-head h3 { font-size: 15.5px; font-weight: 700; }
 .close { border: none; background: none; font-size: 20px; cursor: pointer; color: var(--text-3); }
-.dlg-body { padding: 18px 22px; overflow-y: auto; flex: 1; }
-.dlg-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 13px 22px; border-top: 1px solid var(--border); }
+.dlg-body { padding: 18px 22px; overflow-y: auto; flex: 1; min-height: 0; }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 13px 22px; border-top: 1px solid var(--border); flex-shrink: 0; }
 .dlist { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 28px; }
 .dlist .dl-item { display: flex; padding: 9px 0; border-bottom: 1px dashed var(--border); font-size: 13px; gap: 12px; }
 .dlist .dk { width: 90px; color: var(--text-3); flex-shrink: 0; font-size: 12.5px; }

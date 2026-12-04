@@ -43,7 +43,7 @@ func TestCollectContainerStatsUsesPerNodeTimeout(t *testing.T) {
 	svc := monitor.NewService(10)
 
 	start := time.Now()
-	collectContainerStats(context.Background(), src, nodes, svc, 100*time.Millisecond)
+	collectContainerStats(context.Background(), src, nodes, svc, nil, 100*time.Millisecond)
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("采集耗时 %v，说明仍在共享超时", elapsed)
 	}

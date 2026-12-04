@@ -70,7 +70,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
     <div v-if="open" class="notify-dropdown" @click.stop>
       <div class="nd-head">
         <span>通知中心</span>
-        <button class="link" @click="markAll">全部已读</button>
+        <button class="btn btn-primary btn-sm" @click="markAll"><Icon name="check" :size="13" /> 全部已读</button>
       </div>
       <div class="nd-body">
         <div v-if="store.items.length === 0" class="nd-empty">
@@ -98,8 +98,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
         </div>
       </div>
       <div class="nd-foot">
-        <button class="link" @click="goToMonitor">监控中心</button>
-        <button class="link" @click="goToAudit">查看全部</button>
+        <button class="btn btn-default btn-sm" @click="goToMonitor"><Icon name="activity" :size="13" /> 监控中心</button>
+        <button class="btn btn-default btn-sm" @click="goToAudit"><Icon name="file" :size="13" /> 查看全部</button>
       </div>
     </div>
     <div v-if="open" class="nd-mask" @click="open = false"></div>
@@ -108,13 +108,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 <style scoped>
 .notify-wrap { position: relative; }
-.notify-btn { position: relative; background: none; border: none; cursor: pointer; padding: 6px; color: var(--text-2); }
-.notify-btn:hover { color: var(--brand); }
-.badge { position: absolute; top: 0; right: 0; background: var(--error); color: #fff; font-size: 10px; font-weight: 700; border-radius: 8px; padding: 0 5px; min-width: 16px; height: 16px; line-height: 16px; text-align: center; }
-.notify-dropdown { position: absolute; top: 100%; right: 0; width: 360px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); z-index: 100; margin-top: 6px; }
+/* 与顶栏其余图标按钮（.tb-btn）保持一致：36×36、圆角、hover 底色。 */
+.notify-btn { position: relative; width: 36px; height: 36px; border-radius: 7px; background: none; border: none; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--text-2); transition: .15s; }
+.notify-btn:hover { background: var(--hover-bg); color: var(--text); }
+.badge { position: absolute; top: 4px; right: 4px; background: var(--error); color: #fff; font-size: 10px; font-weight: 700; border-radius: 8px; padding: 0 5px; min-width: 16px; height: 16px; line-height: 16px; text-align: center; }
+.notify-dropdown { position: absolute; top: 100%; right: 0; width: 360px; background: var(--card-bg); border: 1px solid var(--card-border, var(--border)); border-radius: 10px; box-shadow: var(--shadow-2); z-index: 100; margin-top: 6px; }
 .nd-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px; }
 .nd-body { max-height: 360px; overflow-y: auto; }
-.nd-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px; color: var(--text-4); font-size: 12.5px; }
+.nd-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px; color: var(--text-3); font-size: 12.5px; }
 .nd-item { display: flex; gap: 10px; padding: 10px 16px; cursor: pointer; border-bottom: 1px solid var(--hover-bg); }
 .nd-item:hover { background: var(--hover-bg); }
 .nd-item.unread { background: var(--info-bg); }
@@ -124,6 +125,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 .nd-body-text { font-size: 11.5px; color: var(--text-3); margin-top: 2px; line-height: 1.4; }
 .nd-meta { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .nd-foot { display: flex; justify-content: space-between; padding: 10px 16px; border-top: 1px solid var(--border); }
-/* 点击遮罩关闭下拉：覆盖整个视口但保持透明，层级低于面板（z-index 100）。 */
+/* 点击遮罩关闭下拉：覆盖整个视口但保持透明，层级低于面板（z-index 100），
+   避免下拉被遮罩盖住无法点击；高度由 topbar 的层叠上下文（z-index 15）限制。 */
 .nd-mask { position: fixed; inset: 0; z-index: 90; background: transparent; }
 </style>

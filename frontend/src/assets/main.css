@@ -137,6 +137,14 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
   --skel2: #242c37;
 }
 
+/* Empty state icon（原型 .empty .e-ic 约定：空状态统一前置语义图标） */
+.empty .e-ic { margin-bottom: 10px; opacity: .75; }
+.empty .e-ic svg { width: 34px; height: 34px; color: var(--text-3); }
+.empty .e-act { margin-top: 14px; }
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--text-3); }
+.empty-state .e-ic { margin-bottom: 10px; opacity: .75; }
+.empty-state .e-ic svg { width: 34px; height: 34px; color: var(--text-3); }
+
 /* Page header */
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; margin: 6px 0 16px; gap: 16px; flex-wrap: wrap; }
 .page-title { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
@@ -311,6 +319,14 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 .overlay .dialog-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 13px 22px; border-top: 1px solid var(--border); align-items: center; }
 .close { border: none; background: none; font-size: 20px; cursor: pointer; color: var(--text-3); width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; }
 .close:hover { background: var(--hover-bg); color: var(--text); }
+
+/* Drawer（详情抽屉：从右侧滑出、固定宽度、全高，同原型 .drawer）。
+   注意：视图内 scoped .overlay 会定义居中对齐（后注入同权重会覆盖这里），
+   使用方必须在 scoped 中补一条 .overlay.drawer-mask 覆盖。 */
+.overlay.drawer-mask { justify-content: flex-end; padding: 0; align-items: stretch; }
+.overlay .drawer { background: var(--card-bg); width: 860px; max-width: 92vw; height: 100%; max-height: none; border-radius: 0; box-shadow: -12px 0 32px rgba(0,0,0,.16); display: flex; flex-direction: column; animation: drawer-in .28s cubic-bezier(.3,.9,.4,1); }
+.overlay .drawer .dlg-body { flex: 1; min-height: 0; }
+@keyframes drawer-in { from { transform: translateX(60px); opacity: 0; } to { transform: none; opacity: 1; } }
 
 /* Detail list */
 .dlist { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 28px; }

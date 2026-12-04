@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -134,5 +135,55 @@ func TestCollectRealProc(t *testing.T) {
 	}
 	if snap2.Timestamp <= snap1.Timestamp {
 		t.Error("timestamp should advance")
+	}
+}
+
+// ─── host IP collection ───────────────────────────────────────
+
+// 多网卡主机要上报全部可用 IPv4；容器/虚拟网卡、回环、链路本地地址不能
+// 混进「主机 IP」，否则节点管理展示的是 docker bridge 地址。
+func TestHostIPsFrom(t *testing.T) {
+	ipnet := func(cidr string) net.Addr {
+		ip, n, err := net.ParseCIDR(cidr)
+		if err != nil {
+			t.Fatalf("bad cidr %q: %v", cidr, err)
+		}
+		return &net.IPNet{IP: ip, Mask: n.Mask}
+	}
+	mac := func(s string) net.HardwareAddr {
+		m, err := net.ParseMAC(s)
+		if err != nil {
+			t.Fatalf("bad mac %q: %v", s, err)
+		}
+		return m
+	}
+	ifaces := []ifaceAddr{
+		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback, Addrs: []net.Addr{ipnet("127.0.0.1/8")}},
+		{Name: "eth0", Flags: net.FlagUp, MAC: mac("aa:bb:cc:dd:ee:01"), Addrs: []net.Addr{ipnet("10.0.0.5/24"), ipnet("fe80::1/64")}},
+		{Name: "eth1", Flags: net.FlagUp, MAC: mac("aa:bb:cc:dd:ee:02"), Addrs: []net.Addr{ipnet("192.168.1.8/24"), ipnet("10.0.0.5/24")}},
+		{Name: "docker0", Flags: net.FlagUp, MAC: mac("02:42:ac:11:00:01"), Addrs: []net.Addr{ipnet("172.17.0.1/16")}},
+		{Name: "veth1234", Flags: net.FlagUp, MAC: mac("aa:bb:cc:dd:ee:03"), Addrs: []net.Addr{ipnet("10.9.9.9/24")}},
+		{Name: "br-abc123", Flags: net.FlagUp, MAC: mac("aa:bb:cc:dd:ee:04"), Addrs: []net.Addr{ipnet("10.8.8.8/24")}},
+		{Name: "cni0", Flags: net.FlagUp, MAC: mac("aa:bb:cc:dd:ee:05"), Addrs: []net.Addr{ipnet("10.7.7.7/24")}},
+		// bridge 网络里的 agent 只看得到容器地址（MAC 02:42:...），必须丢弃。
+		{Name: "eth0", Flags: net.FlagUp, MAC: mac("02:42:ac:11:00:02"), Addrs: []net.Addr{ipnet("172.17.0.9/16")}},
+		{Name: "eth2", Flags: 0, MAC: mac("aa:bb:cc:dd:ee:06"), Addrs: []net.Addr{ipnet("10.6.6.6/24")}},
+	}
+	got := hostIPsFrom(ifaces)
+	want := []string{"10.0.0.5", "192.168.1.8"}
+	if len(got) != len(want) {
+		t.Fatalf("hostIPsFrom = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("hostIPsFrom = %v, want %v", got, want)
+		}
+	}
+}
+
+// 没有可用网卡时返回空（平台会退回到连接来源 IP）。
+func TestHostIPsFromEmpty(t *testing.T) {
+	if got := hostIPsFrom(nil); len(got) != 0 {
+		t.Errorf("hostIPsFrom(nil) = %v, want empty", got)
 	}
 }

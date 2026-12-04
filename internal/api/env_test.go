@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http/httptest"
 	"testing"
 
@@ -150,3 +151,11 @@ func (g *minGateway) ContainerCreate(_ context.Context, _ int64, _ map[string]an
 	return "", nil
 }
 func (g *minGateway) VolumeEnsure(_ context.Context, _ int64, _ string) error { return nil }
+
+// 阶段十七 P0-4：文件传输桩（本测试只验证 env 闸门，不触达传输）。
+func (g *minGateway) ContainerDownloadFile(_ context.Context, _ int64, _, _ string) (io.ReadCloser, error) {
+	return nil, nil
+}
+func (g *minGateway) ContainerUploadFile(_ context.Context, _ int64, _, _ string, _ io.Reader) error {
+	return nil
+}

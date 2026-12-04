@@ -20,7 +20,7 @@ func TestContainerStatsLoopStopsOnContextCancel(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runContainerStatsLoop(ctx, 5*time.Millisecond, src, nodes, svc)
+		runContainerStatsLoop(ctx, 5*time.Millisecond, src, nodes, svc, nil)
 	}()
 
 	cancel()

@@ -61,6 +61,12 @@ export interface ControlFrame {
   code?: number
 }
 
+/** 服务端错误帧：{"ch":"err","msg":"…"}（终端/日志订阅失败时下发）。 */
+export interface ErrFrame {
+  ch: 'err'
+  msg: string
+}
+
 export class DockOpsWS {
   private ws: WebSocket | null = null
   private onFrame: ((data: MetricsFrame | LogFrame | ControlFrame) => void) | null = null
@@ -68,6 +74,8 @@ export class DockOpsWS {
   private onClose: (() => void) | null = null
   private closedByUser = false
   private heartbeat: ReturnType<typeof setInterval> | null = null
+  /** 握手完成前缓冲的二进制输入（终端击键），订阅帧发出后按序补发。 */
+  private pendingBinary: (ArrayBuffer | string)[] = []
 
   constructor(
     private url: (channel: WsChannel) => string,
@@ -97,10 +105,16 @@ export class DockOpsWS {
     const cred = await this.credential()
     const url = `${proto}://${location.host}${this.url(channel)}&${cred}`
     this.ws = new WebSocket(url)
+    // 浏览器默认 binaryType 是 "blob"，而下方的收帧判断用
+    // instanceof ArrayBuffer——终端回显/输出全部是二进制帧，Blob
+    // 永远不匹配会被整体丢弃，表现为终端无法输入命令（键入有去无回）。
+    this.ws.binaryType = 'arraybuffer'
     return new Promise<void>((resolve, reject) => {
       if (!this.ws) return reject(new Error('no socket'))
       this.ws.onopen = () => {
         this.startHeartbeat()
+        // 缓冲击键不在这里 flush：订阅帧（工厂 .then 里发送）必须最先
+        // 到达服务端，否则击键在通道建立前被当作 bad frame 丢弃。
         resolve()
       }
       this.ws.onerror = () => reject(new Error('ws error'))
@@ -132,7 +146,23 @@ export class DockOpsWS {
   }
 
   sendBinary(data: ArrayBuffer | string) {
-    this.ws?.send(data)
+    if (!this.ws) return
+    // open() 异步握手（ticket 请求 + WS 连接）期间用户就可能开始打字；
+    // CONNECTING 状态 send() 抛 InvalidStateError，击键会直接丢失。
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      this.pendingBinary.push(data)
+      return
+    }
+    this.ws.send(data)
+  }
+
+  /** 订阅帧发出后调用：按序补发握手期间缓冲的终端击键。 */
+  flushPendingBinary() {
+    const buffered = this.pendingBinary
+    this.pendingBinary = []
+    for (const b of buffered) {
+      try { this.ws?.send(b) } catch { /* socket died mid-flush */ }
+    }
   }
 
   onTextFrame(cb: (data: any) => void) { this.onFrame = cb }
@@ -161,6 +191,7 @@ export class DockOpsWS {
   close() {
     this.closedByUser = true
     this.stopHeartbeat()
+    this.pendingBinary = []
     this.ws?.close()
     this.ws = null
   }
@@ -208,12 +239,27 @@ export function openTerminalSession(
   onBinaryIn: (data: ArrayBuffer) => void,
   onTextOut: (f: ControlFrame) => void,
   onDisconnect: () => void,
+  onError?: (msg: string) => void,
 ): DockOpsWS {
   const ws = new DockOpsWS(() => `/ws?ch=term&node=${encodeURIComponent(node)}&container=${encodeURIComponent(container)}`)
   ws.onBinaryFrame(onBinaryIn)
-  ws.onTextFrame((d) => { if (d && d.ev) onTextOut(d) })
+  ws.onTextFrame((d) => {
+    // 服务端错误帧此前被静默丢弃，终端打不开时用户只看到黑屏；
+    // 现在把 err.msg 上抛给调用方展示（如容器未运行、权限不足）。
+    if (d && d.ch === 'err') {
+      onError?.(String(d.msg || '终端会话被拒绝'))
+      return
+    }
+    if (d && d.ev) onTextOut(d)
+  })
   ws.onDisconnect(onDisconnect)
-  ws.open('term').then(() => ws.send({ ch: 'term', node, container, cols, rows })).catch(() => onDisconnect())
+  // 订阅帧先发，击键缓冲后补发（顺序不可颠倒：服务端按订阅帧建立 exec）。
+  ws.open('term')
+    .then(() => {
+      ws.send({ ch: 'term', node, container, cols, rows })
+      ws.flushPendingBinary()
+    })
+    .catch(() => onDisconnect())
   return ws
 }
 

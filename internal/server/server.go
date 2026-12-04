@@ -84,9 +84,30 @@ func New(cfg *config.Config) (*Server, error) {
 	// One shared RefreshStore across SessionStore and LoginService (C1).
 	jwtMgr, sessions, loginSvc := buildAuthServices(userRepo, jwtKey,
 		cfg.JWTAccessTTL, cfg.JWTRefreshTTL, cipher)
+	// 阶段十七 P1-4：refresh 会话持久化——重启后把未过期未吊销的登记载回
+	// 内存，避免平台升级/重启导致全员被登出；轮换与吊销双写 ops_sessions。
+	sessions.SetRefreshPersister(&PgRefreshPersister{Pool: pool})
+	// 阶段十八：access token 吊销名单同样落库（028）——重启/多实例后登出
+	// 状态不丢失；HTTP 中间件与 WS 鉴权两条入口都查。
+	sessions.SetAccessRevoker(&PgAccessRevoker{Pool: pool})
+	if err := sessions.RestoreRefresh(ctx); err != nil {
+		log.Printf("restore refresh sessions: %v", err)
+	}
 	confirm := auth.NewConfirmService(cfg.ConfirmTTL)
 	// L9: the pending-2FA lifetime is configuration, not a hard-coded 5m.
 	loginSvc.SetChallengeTTL(cfg.TwoFATTL)
+	// 阶段十七 P1-1：LDAP/AD 登录（未配置 URL/BaseDN 时保持仅本地认证）。
+	ldapCfg := auth.LDAPConfig{
+		URL: cfg.LDAPURL, StartTLS: cfg.LDAPStartTLS,
+		BindDN: cfg.LDAPBindDN, BindPassword: cfg.LDAPBindPassword,
+		BaseDN: cfg.LDAPBaseDN, UserFilter: cfg.LDAPUserFilter,
+		EmailAttr: cfg.LDAPEmailAttr, NameAttr: cfg.LDAPNameAttr,
+		DefaultRole: cfg.LDAPDefaultRole,
+	}
+	if ldapCfg.Enabled() {
+		loginSvc.SetLDAP(auth.NewLDAPClient(ldapCfg), &pgxLDAPProvisioner{Pool: pool, repo: userRepo}, ldapCfg.DefaultRole)
+		log.Printf("ldap: enabled (url=%s base=%s)", ldapCfg.URL, ldapCfg.BaseDN)
+	}
 	// M27：/ws 优先兑换一次性 ticket，避免长期 access token 出现在 URL。
 	tickets := auth.NewWSTicketStore(30 * time.Second)
 	// M5：refresh / 确认令牌 / 2FA 挑战 / WS ticket 按 TTL 定期清理。
@@ -135,8 +156,28 @@ func New(cfg *config.Config) (*Server, error) {
 
 	// P3: monitor + notify services
 	monitorSvc := monitor.NewService(960) // 4h @ 15s
+	// 阶段十七 P0-1：宿主机指标 15s 批量落库（ops_metric_samples，019），
+	// 超 4h 内存窗口的查询改读 PG；sink 只入内存缓冲不阻塞采集。
+	metricSink := monitor.NewPgSink(pool, 0)
+	monitorSvc.SetSink(metricSink)
+	monitorSvc.SetHistory(&monitor.PgHistory{Pool: pool})
+	go monitor.StartFlushSinkLoop(ctx, metricSink, 15*time.Second)
+	// 阶段十八：容器级指标 15s 批量落库（ops_container_metric_samples，026），
+	// 容器详情历史曲线读取同一张表；与宿主机 sink 同周期、独立缓冲。
+	containerSink := monitor.NewPgContainerSink(pool, 0)
+	monitorSvc.SetContainerSink(containerSink)
+	monitorSvc.SetContainerHistory(&monitor.PgHistory{Pool: pool})
+	go monitor.StartFlushContainerSinkLoop(ctx, containerSink, 15*time.Second)
 	notifyRepo := &notify.SQLRepo{Pool: pool}
 	notifySvc := notify.NewService(notifyRepo, &notify.PgAuditWriter{Pool: pool})
+	// 阶段十七 P0-2：规则与渠道持久化 + 邮件/webhook 分发。
+	notifySvc.SetRuleStore(notifyRepo)
+	notifySvc.SetChannelStore(notifyRepo)
+	notifySender := &notify.MultiSender{
+		Webhook: &notify.WebhookSender{Cipher: cipher},
+		Email:   &notify.EmailSender{Cipher: cipher},
+	}
+	notifySvc.SetChannelSender(notifySender)
 
 	// Heartbeat: agent 隧道注册与 15s 指标上报都是存活信号（H1）；离线判定
 	// 由 offline 扫描按 last_heartbeat_at 完成。SSH 隧道探活循环已随 SSH 移除。
@@ -156,11 +197,13 @@ func New(cfg *config.Config) (*Server, error) {
 	go audit.StartRetentionLoop(ctx, retention, 24*time.Hour, log.Printf)
 
 	// P3: ContainerStats collection loop (15s, parallel per node)
-	go startContainerStatsLoop(ctx, shim, nodeRepo, monitorSvc)
+	// 阶段十七 P1-5：同一循环顺带做容器退出侦测（running → exited 且退出码非 0）。
+	exitWatcher := newContainerExitWatcher(notifySvc)
+	go startContainerStatsLoop(ctx, shim, nodeRepo, monitorSvc, exitWatcher)
 
 	// WS hub: auth via JWT, resolver over node service, exec + logs via shim
 	resolver := ws.NewResolver(nodeSvc, shim)
-	hub := ws.NewHub(wsAuthFunc(jwtMgr), resolver, ws.NewDockerExecFactory(shim), ws.NewLogsSource(shim).Source)
+	hub := ws.NewHub(wsAuthFunc(jwtMgr, sessions), resolver, ws.NewDockerExecFactory(shim), ws.NewLogsSource(shim).Source)
 	hub.SetTicketAuth(func(cred string) (int64, string, error) {
 		uid, role, ok := tickets.Redeem(cred)
 		if !ok {
@@ -220,30 +263,35 @@ func New(cfg *config.Config) (*Server, error) {
 	totpSvc.SetTTL(cfg.TwoFATTL)
 
 	router := api.NewRouter(api.Deps{
-		JWT:          jwtMgr,
-		Login:        loginSvc,
-		Session:      sessions,
-		Confirm:      confirm,
-		Matrix:       matrix,
-		AuditMW:      auditMW,
-		NodeService:  nodeSvc,
-		ContainerSvc: containerSvc,
-		ImageSvc:     imageSvc,
-		VolumeSvc:    volumeSvc,
-		StatsSvc:     statsSvc,
-		NetworkSvc:   networkSvc,
-		DraftStore:   draftStore,
-		WsHub:        hub,
-		WsHandler:    wsHandler,
-		MonitorSvc:   monitorSvc,
-		NotifySvc:    notifySvc,
-		UserSvc:      userSvc,
-		RoleSvc:      roleSvc,
-		RegistrySvc:  registrySvc,
-		AuditRepo:    &audit.PgRepo{Pool: pool},
-		LoginCrypto:  loginCrypto,
-		LoginLimiter: loginLimiter,
-		TOTP:         totpSvc,
+		JWT:            jwtMgr,
+		Login:          loginSvc,
+		Session:        sessions,
+		Confirm:        confirm,
+		Matrix:         matrix,
+		AuditMW:        auditMW,
+		NodeService:    nodeSvc,
+		ContainerSvc:   containerSvc,
+		ImageSvc:       imageSvc,
+		VolumeSvc:      volumeSvc,
+		StatsSvc:       statsSvc,
+		NetworkSvc:     networkSvc,
+		DraftStore:     draftStore,
+		WsHub:          hub,
+		WsHandler:      wsHandler,
+		MonitorSvc:     monitorSvc,
+		NotifySvc:      notifySvc,
+		Templates:      &container.PgTemplateStore{Pool: pool},
+		AlertRules:     notifyRepo,
+		NotifyChannels: notifyRepo,
+		NotifySender:   notifySender,
+		Cipher:         cipher,
+		UserSvc:        userSvc,
+		RoleSvc:        roleSvc,
+		RegistrySvc:    registrySvc,
+		AuditRepo:      &audit.PgRepo{Pool: pool},
+		LoginCrypto:    loginCrypto,
+		LoginLimiter:   loginLimiter,
+		TOTP:           totpSvc,
 		AgentTokenLookup: func(ctx context.Context, id int64) (string, error) {
 			return nodeSvc.AgentToken(ctx, id)
 		},
@@ -269,7 +317,9 @@ func New(cfg *config.Config) (*Server, error) {
 		AgentImage: cfg.AgentImage,
 		// H1: every agent metrics report doubles as a heartbeat.
 		NodeHeartbeat: nodeSvc.Heartbeat,
-		WSTicket:      tickets,
+		// 多网卡主机地址随指标上报（节点管理「主机 IP」展示）。
+		NodeHostReport: nodeSvc.ReportHostIPs,
+		WSTicket:       tickets,
 		NodeName: func(ctx context.Context, id int64) (string, error) {
 			n, err := nodeSvc.Get(ctx, id)
 			if err != nil || n == nil {
@@ -380,13 +430,13 @@ type nodeSource interface {
 // startContainerStatsLoop runs a 15s goroutine that polls ContainerStats
 // for every container on every node (design §8 dual-channel: Agent=host,
 // this loop=container). Failures on individual containers are skipped.
-func startContainerStatsLoop(ctx context.Context, shim statsSource, repo nodeSource, svc *monitor.Service) {
-	runContainerStatsLoop(ctx, 15*time.Second, shim, repo, svc)
+func startContainerStatsLoop(ctx context.Context, shim statsSource, repo nodeSource, svc *monitor.Service, watcher *containerExitWatcher) {
+	runContainerStatsLoop(ctx, 15*time.Second, shim, repo, svc, watcher)
 }
 
 // runContainerStatsLoop is the cancellable form: it returns as soon as ctx is
 // done so graceful shutdown does not leave a goroutine polling dead nodes.
-func runContainerStatsLoop(ctx context.Context, interval time.Duration, shim statsSource, repo nodeSource, svc *monitor.Service) {
+func runContainerStatsLoop(ctx context.Context, interval time.Duration, shim statsSource, repo nodeSource, svc *monitor.Service, watcher *containerExitWatcher) {
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
@@ -397,14 +447,14 @@ func runContainerStatsLoop(ctx context.Context, interval time.Duration, shim sta
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			collectContainerStats(ctx, shim, repo, svc, 10*time.Second)
+			collectContainerStats(ctx, shim, repo, svc, watcher, 10*time.Second)
 		}
 	}
 }
 
 // collectContainerStats 采集一轮所有节点的容器统计。
 // M24：每个节点使用独立超时，单个节点卡死不会耗尽共享 ctx 让后续节点全部跳过。
-func collectContainerStats(parent context.Context, shim statsSource, repo nodeSource, svc *monitor.Service, perNode time.Duration) {
+func collectContainerStats(parent context.Context, shim statsSource, repo nodeSource, svc *monitor.Service, watcher *containerExitWatcher, perNode time.Duration) {
 	if perNode <= 0 {
 		perNode = 10 * time.Second
 	}
@@ -415,11 +465,11 @@ func collectContainerStats(parent context.Context, shim statsSource, repo nodeSo
 		return
 	}
 	for _, n := range nodes {
-		collectNodeContainerStats(parent, shim, svc, n.ID, perNode)
+		collectNodeContainerStats(parent, shim, svc, watcher, n.ID, n.Name, perNode)
 	}
 }
 
-func collectNodeContainerStats(parent context.Context, shim statsSource, svc *monitor.Service, nodeID int64, timeout time.Duration) {
+func collectNodeContainerStats(parent context.Context, shim statsSource, svc *monitor.Service, watcher *containerExitWatcher, nodeID int64, nodeName string, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
@@ -445,4 +495,6 @@ func collectNodeContainerStats(parent context.Context, shim statsSource, svc *mo
 		})
 	}
 	svc.ReplaceContainers(nodeID, snap)
+	// 阶段十七 P1-5：异常退出侦测（只读对比，不额外请求节点）。
+	watcher.observe(ctx, nodeID, nodeName, containers)
 }

@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -425,4 +427,33 @@ func TestReportSourceAddress(t *testing.T) {
 	}
 	// unknown node: must not panic (best effort)
 	svc.ReportSourceAddress(context.Background(), 42, "1.2.3.4:9")
+}
+
+// 多网卡主机地址：去重、校验、按 ", " 拼接后落库，供节点管理展示多 IP。
+func TestReportHostIPs(t *testing.T) {
+	repo := newMockNodeRepo()
+	svc := NewService(repo)
+	repo.nodes[1] = &Node{ID: 1, Name: "n1"}
+
+	svc.ReportHostIPs(context.Background(), 1,
+		[]string{"10.0.0.5", "192.168.1.8", "10.0.0.5", " ", "not-an-ip", "::1"})
+	if got, want := repo.savedHosts[1], "10.0.0.5, 192.168.1.8"; got != want {
+		t.Fatalf("host = %q, want %q", got, want)
+	}
+
+	// 上限 12 条：host 列为 VARCHAR(255)，不能因超长导致写入失败。
+	ips := make([]string, 0, 13)
+	for i := 1; i <= 13; i++ {
+		ips = append(ips, "10.1.0."+strconv.Itoa(i))
+	}
+	svc.ReportHostIPs(context.Background(), 1, ips)
+	if got := len(strings.Split(repo.savedHosts[1], ", ")); got != 12 {
+		t.Fatalf("capped host count = %d, want 12", got)
+	}
+
+	// 全部非法时不得覆盖已有值。
+	svc.ReportHostIPs(context.Background(), 1, []string{"bad"})
+	if got := repo.savedHosts[1]; got == "bad" || got == "" {
+		t.Fatalf("invalid report overwrote host: %q", got)
+	}
 }

@@ -25,7 +25,7 @@ func runRBAC(t *testing.T, matrix *rbac.RolePermMatrix, claims *auth.Claims, met
 		called = true
 		w.WriteHeader(200)
 	})
-	mw := rbacMiddleware(matrix)
+	mw := rbacMiddleware(matrix, nil)
 	mw(next).ServeHTTP(httptest.NewRecorder(), withClaims(claims, method, path))
 	return 0, called
 }
@@ -82,7 +82,7 @@ func TestRBACMiddlewareBothFail(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 	})
-	mw := rbacMiddleware(matrix)
+	mw := rbacMiddleware(matrix, nil)
 	mw(next).ServeHTTP(rec, withClaims(claims, "POST", "/api/v1/nodes/"))
 	if called {
 		t.Error("rbacMiddleware should block when both code and name lack the perm")

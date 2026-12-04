@@ -259,6 +259,12 @@ func (h *Hub) Serve(ctx context.Context, conn WSConn, credential string) error {
 		// Active terminal: this loop is the only reader, so stdin frames are
 		// forwarded here (previously a second read pump raced with it).
 		if exec := h.activeExec(hc); exec != nil {
+			// 心跳帧不得作为 stdin 注入 shell：先识别 ping 并原地应答，
+			// 其余（文本控制帧 / 二进制输入）才交给终端转发。
+			if mt == 1 && isPingFrame(data) {
+				h.writeJSON(hc, PingFrame{Ch: "pong"})
+				continue
+			}
 			h.forwardTerminalInput(hc, exec, mt, data)
 			continue
 		}
@@ -313,6 +319,13 @@ func (h *Hub) activeExec(c *hubConn) ExecSession {
 		return s.exec
 	}
 	return nil
+}
+
+// isPingFrame reports whether a text frame is the client heartbeat
+// {"ch":"ping"}（终端会话中也必须识别，避免注入 stdin）。
+func isPingFrame(data []byte) bool {
+	var f OpenFrame
+	return json.Unmarshal(data, &f) == nil && f.Ch == "ping"
 }
 
 // setExec installs an exec session; false when one is already active.

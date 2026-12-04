@@ -2,8 +2,10 @@ package agent
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 )
@@ -159,8 +161,76 @@ func Collect(prev *CpuSample) (*MetricsSnapshot, CpuSample, error) {
 	}
 	snap.NetRX, snap.NetTX = parseNetDev(nd)
 
+	// 宿主机网卡地址（节点管理「主机 IP」展示；多网卡逐条上报）。
+	// 注意：/proc/net/dev 与网卡枚举都受网络命名空间限制，agent 需以
+	// host 网络模式运行才能看到宿主机的网卡与流量（见接入命令）。
+	snap.HostIPs = collectHostIPs()
+
 	snap.Timestamp = time.Now().UnixMilli()
 	return snap, prevOut, nil
+}
+
+// ifaceAddr is a testable snapshot of one network interface.
+type ifaceAddr struct {
+	Name  string
+	Flags net.Flags
+	MAC   net.HardwareAddr
+	Addrs []net.Addr
+}
+
+// hostIPsFrom filters interfaces down to the host's routable IPv4 addresses.
+// Skipped: down/loopback NICs, virtual NICs (veth/docker/bridge/CNI…), Docker
+// bridge MACs (02:42:… — 说明 agent 跑在 bridge 网络命名空间里，看到的是
+// 容器地址而非宿主机地址), IPv6/link-local/unspecified addresses. Output is
+// de-duplicated and sorted so the platform's stored value stays stable.
+func hostIPsFrom(ifaces []ifaceAddr) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(ifaces))
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if ifc.Name == "lo" || isVirtualInterface(ifc.Name) {
+			continue
+		}
+		if len(ifc.MAC) >= 2 && ifc.MAC[0] == 0x02 && ifc.MAC[1] == 0x42 {
+			continue // Docker bridge veth: agent is in a container netns
+		}
+		for _, a := range ifc.Addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipn.IP.To4()
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+				continue
+			}
+			s := ip.String()
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// collectHostIPs enumerates the interfaces visible to the agent process.
+func collectHostIPs() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	snap := make([]ifaceAddr, 0, len(ifaces))
+	for _, ifc := range ifaces {
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		snap = append(snap, ifaceAddr{Name: ifc.Name, Flags: ifc.Flags, MAC: ifc.HardwareAddr, Addrs: addrs})
+	}
+	return hostIPsFrom(snap)
 }
 
 // AgentVersion is the agent's semver — the platform compares this on first

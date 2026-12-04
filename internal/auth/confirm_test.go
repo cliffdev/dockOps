@@ -60,7 +60,7 @@ func TestSessionRevokeAccess(t *testing.T) {
 	if store.IsRevoked(claims.ID) {
 		t.Error("token should not be revoked initially")
 	}
-	store.RevokeAccess(claims.ID)
+	store.RevokeAccess(claims.ID, claims.ExpiresAt.Time)
 	if !store.IsRevoked(claims.ID) {
 		t.Error("token should be revoked after RevokeAccess")
 	}

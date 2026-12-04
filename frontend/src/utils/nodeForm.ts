@@ -6,6 +6,8 @@ export interface NodeForm {
   env: string
   role_tag: string
   note: string
+  // 阶段十七 P1-2：标签以逗号分隔编辑，提交时拆分为数组。
+  labels: string
 }
 
 export interface NodeLike {
@@ -13,11 +15,12 @@ export interface NodeLike {
   env: string
   role_tag?: string
   note?: string
+  labels?: string[]
 }
 
 export function emptyNodeForm(): NodeForm {
   return {
-    name: '', env: 'prod', role_tag: '', note: '',
+    name: '', env: 'prod', role_tag: '', note: '', labels: '',
   }
 }
 
@@ -27,5 +30,6 @@ export function nodeToForm(n: NodeLike): NodeForm {
     env: n.env,
     role_tag: n.role_tag || '',
     note: n.note || '',
+    labels: (n.labels || []).join(', '),
   }
 }

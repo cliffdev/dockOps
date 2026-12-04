@@ -23,7 +23,11 @@ type MetricsSnapshot struct {
 	DiskWrite uint64  `json:"disk_write"` // bytes since boot
 	NetRX     uint64  `json:"net_rx"`     // bytes since boot (cumulative; platform derives rate)
 	NetTX     uint64  `json:"net_tx"`     // bytes since boot
-	Timestamp int64   `json:"timestamp"`  // unix ms
+	// HostIPs lists the host's routable IPv4 addresses, one per NIC. Older
+	// agents omit the field; the platform then falls back to the connection's
+	// source address. Empty/omitted is always safe.
+	HostIPs   []string `json:"host_ips,omitempty"`
+	Timestamp int64    `json:"timestamp"` // unix ms
 }
 
 // ErrFileRead is returned when a /proc file cannot be read.

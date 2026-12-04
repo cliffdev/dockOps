@@ -179,7 +179,7 @@ func TestGetMetricsAllAggregates(t *testing.T) {
 	seed(1, 10, 100, 400, 10, 5)
 	seed(2, 30, 300, 600, 20, 7)
 
-	res := svc.GetMetricsAll([]int64{1, 2, 99}, "1h")
+	res := svc.GetMetricsAll(context.Background(), []int64{1, 2, 99}, "1h")
 	if !res.HasData {
 		t.Fatal("HasData = false, want aggregated series")
 	}
@@ -198,7 +198,7 @@ func TestGetMetricsAllAggregates(t *testing.T) {
 	if len(res.Labels) != 2 {
 		t.Errorf("Labels = %v, want 2 buckets", res.Labels)
 	}
-	if empty := svc.GetMetricsAll(nil, "1h"); empty.HasData {
+	if empty := svc.GetMetricsAll(context.Background(), nil, "1h"); empty.HasData {
 		t.Error("no visible nodes must return HasData=false")
 	}
 }
@@ -218,5 +218,24 @@ func TestReplaceContainersDropsDeleted(t *testing.T) {
 	top := svc.TopContainers(ctx, 1, "cpu", 8)
 	if len(top) != 1 || top[0].Container != "bbb" {
 		t.Errorf("Top = %+v, want only bbb", top)
+	}
+}
+
+// Latest 供节点列表合并实时 CPU/内存使用率（概览「节点资源状态」环图），
+// 未知节点必须返回 false，避免把零值当成真实样本。
+func TestLatest(t *testing.T) {
+	svc := NewService(10)
+	if _, ok := svc.Latest(1); ok {
+		t.Fatal("Latest(unknown node) should report no data")
+	}
+	if err := svc.IngestAgent(context.Background(), 1, &agent.MetricsSnapshot{
+		Version: "1.0.0", CPU: 12.5, MemTotal: 2048, MemUsed: 512,
+		Timestamp: time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := svc.Latest(1)
+	if !ok || p.CPU != 12.5 || p.MemUsed != 512 || p.MemTotal != 2048 {
+		t.Fatalf("Latest = %+v, %v; want cpu=12.5 mem=512/2048", p, ok)
 	}
 }

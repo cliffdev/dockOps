@@ -39,6 +39,9 @@ var (
 	// 超级管理员保护：系统管理员账号一律不可删除、不可停用/降级（422/4229）。
 	ErrCannotDeleteAdmin = errors.New("system administrator accounts cannot be deleted")
 	ErrAdminProtected    = errors.New("system administrator accounts cannot be disabled or demoted")
+	// 自助修改密码：当前密码校验失败 / 新旧密码相同。
+	ErrOldPasswordMismatch = errors.New("current password is incorrect")
+	ErrPasswordUnchanged   = errors.New("new password must differ from the current one")
 )
 
 var passwordRe = regexp.MustCompile(`^.{8,}$`)
@@ -212,6 +215,31 @@ func (s *Service) ResetPassword(ctx context.Context, id int64, password string) 
 		return "", err
 	}
 	return password, nil
+}
+
+// ChangePassword lets a user rotate their own password. The current password
+// must match the stored bcrypt hash (self-service proof of possession); the
+// new password must satisfy the same policy as creation and differ from the
+// old one. Only the hash is persisted.
+func (s *Service) ChangePassword(ctx context.Context, id int64, oldPassword, newPassword string) error {
+	_, hash, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := bcrypt.CompareHashAndPassword(hash, []byte(oldPassword)); err != nil {
+		return ErrOldPasswordMismatch
+	}
+	if oldPassword == newPassword {
+		return ErrPasswordUnchanged
+	}
+	if err := ValidatePassword(newPassword); err != nil {
+		return err
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	return s.repo.UpdatePassword(ctx, id, string(h))
 }
 
 // GenerateRandomPassword returns a 12-char password (lower+upper+digit from

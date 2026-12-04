@@ -202,6 +202,7 @@ onMounted(() => { load(); loadNodes() })
             </tr>
             <tr v-if="!rows.length"><td colspan="7">
               <div class="empty">
+                <Icon name="database" :size="34" class="e-ic" />
                 <div class="e-t">暂无数据卷</div>
                 <div class="e-d">点击「新增数据卷」创建持久化存储，或由容器创建时按需自动创建</div>
               </div>

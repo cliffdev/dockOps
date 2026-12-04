@@ -8,7 +8,7 @@ import Icon from '@/components/Icon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
 const auth = useAuthStore()
-const tab = ref<'users' | 'roles' | 'registries'>('users')
+const tab = ref<'users' | 'roles' | 'registries' | 'notifications'>('users')
 const loading = ref(true)
 
 // ─── users ─────────────────────────────────────────────────
@@ -38,6 +38,145 @@ const registryForm = ref({ url: '', name: '', account: '', token: '' })
 const showDeleteRegistry = ref<number | null>(null)
 const testingRegistry = ref<number | null>(null)
 const testResult = ref<Record<number, { online: boolean; latency_ms: number; error?: string }>>({})
+
+// ─── 告警与通知（阶段十七 P0-2）────────────────────────────
+interface AlertRuleRow {
+  id: number; name: string; type: string; op: string; threshold: number
+  duration_minutes: number; severity: string; silence_minutes: number; enabled: boolean
+  channel_ids: number[]
+}
+interface NotifyChannelRow {
+  id: number; name: string; type: string; config: Record<string, string>; enabled: boolean
+}
+const alertRules = ref<AlertRuleRow[]>([])
+const channels = ref<NotifyChannelRow[]>([])
+const ruleForm = ref({ name: '', type: 'disk_watermark', op: '>=', threshold: 80, duration_minutes: 0, severity: 'warning', silence_minutes: 60, enabled: true, channel_ids: [] as number[] })
+const channelForm = ref({ name: '', type: 'webhook', config: { url: '' } as Record<string, string>, secret: '', enabled: true })
+const showRuleForm = ref(false)
+const showChannelForm = ref(false)
+const editingRule = ref<AlertRuleRow | null>(null)
+const editingChannel = ref<NotifyChannelRow | null>(null)
+const testingChannel = ref<number | null>(null)
+
+const ruleTypes = [
+  { v: 'node_offline', t: '节点离线（小时）' },
+  { v: 'disk_watermark', t: '磁盘水位（%）' },
+  { v: 'cpu_high', t: 'CPU 使用率（%）' },
+  { v: 'mem_high', t: '内存使用率（%）' },
+  { v: 'container_exit', t: '容器异常退出' },
+]
+const severities = ['info', 'warning', 'critical']
+
+async function loadAlertRules() {
+  try {
+    const res = await api.get('/api/v1/alert-rules')
+    alertRules.value = (res.data as AlertRuleRow[]) || []
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '告警规则加载失败')
+  }
+}
+async function loadChannels() {
+  try {
+    const res = await api.get('/api/v1/notify-channels')
+    channels.value = (res.data as NotifyChannelRow[]) || []
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '通知渠道加载失败')
+  }
+}
+function openCreateRule() {
+  editingRule.value = null
+  ruleForm.value = { name: '', type: 'disk_watermark', op: '>=', threshold: 80, duration_minutes: 0, severity: 'warning', silence_minutes: 60, enabled: true, channel_ids: [] }
+  showRuleForm.value = true
+}
+function openEditRule(r: AlertRuleRow) {
+  editingRule.value = r
+  ruleForm.value = { ...r, channel_ids: [...(r.channel_ids || [])] }
+  showRuleForm.value = true
+}
+// 规则表格的渠道路由展示：空 = 全部启用渠道。
+function channelNames(ids?: number[]): string {
+  if (!ids || !ids.length) return '全部启用'
+  const names = ids.map((id) => channels.value.find((c) => c.id === id)?.name).filter(Boolean) as string[]
+  return names.length ? names.join('、') : '（渠道已删除）'
+}
+async function submitRule() {
+  try {
+    if (editingRule.value) {
+      await api.put(`/api/v1/alert-rules/${editingRule.value.id}`, ruleForm.value)
+      pushToast('success', '规则已更新')
+    } else {
+      await api.post('/api/v1/alert-rules', ruleForm.value)
+      pushToast('success', '规则已创建')
+    }
+    showRuleForm.value = false
+    await loadAlertRules()
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '保存失败')
+  }
+}
+async function deleteRule(r: AlertRuleRow) {
+  try {
+    await api.delete(`/api/v1/alert-rules/${r.id}`, await confirmHeaders())
+    pushToast('success', '规则已删除')
+    await loadAlertRules()
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '删除失败')
+  }
+}
+async function toggleRule(r: AlertRuleRow) {
+  try {
+    await api.put(`/api/v1/alert-rules/${r.id}`, { ...r, enabled: !r.enabled })
+    await loadAlertRules()
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '更新失败')
+  }
+}
+function openCreateChannel() {
+  editingChannel.value = null
+  channelForm.value = { name: '', type: 'webhook', config: { url: '' }, secret: '', enabled: true }
+  showChannelForm.value = true
+}
+function openEditChannel(c: NotifyChannelRow) {
+  editingChannel.value = c
+  channelForm.value = { name: c.name, type: c.type, config: { ...c.config }, secret: '', enabled: c.enabled }
+  showChannelForm.value = true
+}
+async function submitChannel() {
+  try {
+    const body = { ...channelForm.value }
+    if (editingChannel.value) {
+      await api.put(`/api/v1/notify-channels/${editingChannel.value.id}`, body)
+      pushToast('success', '渠道已更新（留空密钥则保留原凭证）')
+    } else {
+      await api.post('/api/v1/notify-channels', body)
+      pushToast('success', '渠道已创建')
+    }
+    showChannelForm.value = false
+    await loadChannels()
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '保存失败')
+  }
+}
+async function deleteChannel(c: NotifyChannelRow) {
+  try {
+    await api.delete(`/api/v1/notify-channels/${c.id}`, await confirmHeaders())
+    pushToast('success', '渠道已删除')
+    await loadChannels()
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '删除失败')
+  }
+}
+async function testChannel(c: NotifyChannelRow) {
+  testingChannel.value = c.id
+  try {
+    await api.post(`/api/v1/notify-channels/${c.id}/test`)
+    pushToast('success', '测试通知已发送')
+  } catch (e: any) {
+    pushToast('error', e.response?.data?.error || '测试发送失败')
+  } finally {
+    testingChannel.value = null
+  }
+}
 
 // 权限点单一来源：后端 /api/v1/permissions（模块分组 + 中文标签）。
 // 加载失败时回退到角色现有 perm_keys 的并集，保证矩阵仍可打开。
@@ -329,7 +468,7 @@ async function removeRegistry() {  if (showDeleteRegistry.value === null) return
 }
 
 onMounted(async () => {
-  await Promise.all([loadUsers(), loadRoles(), loadRegistries(), loadPerms()])
+  await Promise.all([loadUsers(), loadRoles(), loadRegistries(), loadPerms(), loadAlertRules(), loadChannels()])
   loading.value = false
 })
 </script>
@@ -347,6 +486,7 @@ onMounted(async () => {
       <span class="si" :class="{ on: tab === 'users' }" @click="tab = 'users'">用户管理<span class="t-badge">{{ users.length }}</span></span>
       <span class="si" :class="{ on: tab === 'roles' }" @click="tab = 'roles'">角色权限<span class="t-badge">{{ roles.length }}</span></span>
       <span class="si" :class="{ on: tab === 'registries' }" @click="tab = 'registries'">镜像仓库<span class="t-badge">{{ registries.length }}</span></span>
+      <span v-if="auth.can('notifications:manage')" class="si" :class="{ on: tab === 'notifications' }" @click="tab = 'notifications'">告警与通知<span class="t-badge">{{ alertRules.length }}</span></span>
     </div>
 
     <!-- users tab -->
@@ -391,7 +531,7 @@ onMounted(async () => {
                 <span v-else class="op-shield" title="超级管理员不可删除"><Icon name="shield" :size="13" /></span>
               </td>
             </tr>
-            <tr v-if="!users.length"><td colspan="5" class="empty"><div class="e-t">暂无用户</div></td></tr>
+            <tr v-if="!users.length"><td colspan="5" class="empty"><Icon name="user" :size="34" class="e-ic" /><div class="e-t">暂无用户</div></td></tr>
           </tbody>
         </table>
       </div>
@@ -422,7 +562,7 @@ onMounted(async () => {
                 <button v-if="!r.is_builtin" class="op danger" @click="showDeleteRole = r.id">删除</button>
               </td>
             </tr>
-            <tr v-if="!roles.length"><td colspan="6" class="empty"><div class="e-t">暂无角色</div></td></tr>
+            <tr v-if="!roles.length"><td colspan="6" class="empty"><Icon name="shield" :size="34" class="e-ic" /><div class="e-t">暂无角色</div></td></tr>
           </tbody>
         </table>
       </div>
@@ -464,7 +604,154 @@ onMounted(async () => {
             <span class="icon-btn danger" title="删除" @click="showDeleteRegistry = r.id"><Icon name="trash" :size="15" /></span>
           </div>
         </div>
-        <div v-if="!registries.length" class="empty"><div class="e-t">暂无仓库</div><div class="e-d">接入镜像仓库后可配置拉取/推送的默认凭证</div></div>
+        <div v-if="!registries.length" class="empty"><Icon name="globe" :size="34" class="e-ic" /><div class="e-t">暂无仓库</div><div class="e-d">接入镜像仓库后可配置拉取/推送的默认凭证</div></div>
+      </div>
+    </div>
+
+    <!-- 告警与通知（阶段十七 P0-2） -->
+    <div v-if="tab === 'notifications' && !loading">
+      <div class="card" style="padding:16px 18px;margin-bottom:16px">
+        <div class="form-title">
+          <Icon name="alert-triangle" :size="15" /> 告警规则
+          <button class="btn btn-primary btn-sm" style="margin-left:auto" @click="openCreateRule"><Icon name="plus" :size="13" /> 新增规则</button>
+        </div>
+        <div v-if="showRuleForm" class="inline-form">
+          <div class="form-grid">
+            <div class="form-item"><label>规则名 *</label><input v-model="ruleForm.name" class="input mono" placeholder="cpu_high_90" /></div>
+            <div class="form-item"><label>类型 *</label>
+              <select v-model="ruleForm.type" class="input">
+                <option v-for="t in ruleTypes" :key="t.v" :value="t.v">{{ t.t }}</option>
+              </select>
+            </div>
+            <div class="form-item"><label>比较符</label>
+              <select v-model="ruleForm.op" class="input">
+                <option value=">=">≥ 大于等于</option>
+                <option value="<=">≤ 小于等于</option>
+              </select>
+            </div>
+            <div class="form-item"><label>阈值</label><input v-model.number="ruleForm.threshold" type="number" class="input" /></div>
+            <div class="form-item"><label>持续（分钟）</label><input v-model.number="ruleForm.duration_minutes" type="number" min="0" class="input" /></div>
+            <div class="form-item"><label>静默（分钟）</label><input v-model.number="ruleForm.silence_minutes" type="number" min="0" class="input" /></div>
+            <div class="form-item"><label>级别</label>
+              <select v-model="ruleForm.severity" class="input">
+                <option v-for="sv in severities" :key="sv" :value="sv">{{ sv }}</option>
+              </select>
+            </div>
+            <div class="form-item" style="grid-column: span 2">
+              <label>通知渠道（不选 = 全部启用渠道）</label>
+              <div class="flex gap8" style="flex-wrap:wrap;padding:4px 0">
+                <label v-for="c in channels" :key="c.id" class="flex" style="gap:5px;font-size:12.5px;cursor:pointer">
+                  <input v-model="ruleForm.channel_ids" type="checkbox" :value="c.id" />
+                  <span>{{ c.name }}<span v-if="!c.enabled" class="subtle">（停用）</span></span>
+                </label>
+                <span v-if="!channels.length" class="subtle" style="font-size:12.5px">暂无渠道：仅站内通知</span>
+              </div>
+            </div>
+            <div class="form-item"><label>启用</label>
+              <select v-model="ruleForm.enabled" class="input">
+                <option :value="true">启用</option>
+                <option :value="false">停用</option>
+              </select>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <button class="btn btn-default" @click="showRuleForm = false">取消</button>
+            <button class="btn btn-primary" @click="submitRule">保存规则</button>
+          </div>
+        </div>
+        <table class="tbl">
+          <thead><tr><th>规则名</th><th>类型</th><th>条件</th><th>持续</th><th>静默</th><th>级别</th><th>通知渠道</th><th>启用</th><th style="width:130px">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in alertRules" :key="r.id">
+              <td class="mono">{{ r.name }}</td>
+              <td>{{ ruleTypes.find(t => t.v === r.type)?.t || r.type }}</td>
+              <td class="mono">{{ r.op }} {{ r.threshold }}</td>
+              <td>{{ r.duration_minutes ? r.duration_minutes + ' 分钟' : '立即' }}</td>
+              <td>{{ r.silence_minutes }} 分钟</td>
+              <td><span class="tag" :class="r.severity === 'critical' ? 'tag-error' : r.severity === 'warning' ? 'tag-warning' : 'tag-gray'">{{ r.severity }}</span></td>
+              <td class="cell-sub" style="font-size:12px">{{ channelNames(r.channel_ids) }}</td>
+              <td>
+                <div class="switch-row">
+                  <span class="switch sm" :class="{ on: r.enabled }" @click="toggleRule(r)"><span class="knob"></span></span>
+                  <span class="subtle" style="font-size:12px">{{ r.enabled ? '启用' : '停用' }}</span>
+                </div>
+              </td>
+              <td>
+                <div class="flex gap4">
+                  <span class="icon-btn" title="编辑" @click="openEditRule(r)"><Icon name="edit" :size="15" /></span>
+                  <span class="icon-btn danger" title="删除" @click="deleteRule(r)"><Icon name="trash" :size="15" /></span>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!alertRules.length"><td colspan="9" class="empty-cell">暂无规则（出厂两条内置规则见种子数据）</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" style="padding:16px 18px;margin-bottom:16px">
+        <div class="form-title">
+          <Icon name="bell" :size="15" /> 通知渠道（邮件 / Webhook）
+          <button class="btn btn-primary btn-sm" style="margin-left:auto" @click="openCreateChannel"><Icon name="plus" :size="13" /> 新增渠道</button>
+        </div>
+        <div v-if="showChannelForm" class="inline-form">
+          <div class="form-grid">
+            <div class="form-item"><label>渠道名 *</label><input v-model="channelForm.name" class="input" placeholder="ops-webhook" /></div>
+            <div class="form-item"><label>类型 *</label>
+              <select v-model="channelForm.type" class="input" @change="channelForm.config = channelForm.type === 'webhook' ? { url: '' } : { host: '', port: '587', from: '', to: '', username: '' }">
+                <option value="webhook">Webhook（钉钉/企微/飞书/自建）</option>
+                <option value="email">邮件（SMTP）</option>
+              </select>
+            </div>
+            <template v-if="channelForm.type === 'webhook'">
+              <div class="form-item" style="grid-column: span 2"><label>Webhook URL *</label><input v-model="channelForm.config.url" class="input mono" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." /></div>
+            </template>
+            <template v-else>
+              <div class="form-item"><label>SMTP 主机 *</label><input v-model="channelForm.config.host" class="input" placeholder="smtp.example.com" /></div>
+              <div class="form-item"><label>端口 *</label><input v-model="channelForm.config.port" class="input" placeholder="587" /></div>
+              <div class="form-item"><label>发件人 *</label><input v-model="channelForm.config.from" class="input" placeholder="dockops@example.com" /></div>
+              <div class="form-item"><label>收件人（逗号分隔）*</label><input v-model="channelForm.config.to" class="input" placeholder="ops@example.com, sre@example.com" /></div>
+              <div class="form-item"><label>SMTP 用户名</label><input v-model="channelForm.config.username" class="input" placeholder="可选" /></div>
+            </template>
+            <div class="form-item"><label>凭证（密码 / Bearer Token）</label><input v-model="channelForm.secret" type="password" class="input" placeholder="AES-256-GCM 加密落库；编辑留空则保留原凭证" /></div>
+            <div class="form-item"><label>启用</label>
+              <select v-model="channelForm.enabled" class="input">
+                <option :value="true">启用</option>
+                <option :value="false">停用</option>
+              </select>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <button class="btn btn-default" @click="showChannelForm = false">取消</button>
+            <button class="btn btn-primary" @click="submitChannel">保存渠道</button>
+          </div>
+        </div>
+        <table class="tbl">
+          <thead><tr><th>渠道名</th><th>类型</th><th>配置</th><th>启用</th><th style="width:170px">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="c in channels" :key="c.id">
+              <td class="mono">{{ c.name }}</td>
+              <td><span class="tag" :class="c.type === 'email' ? 'tag-gray' : 'tag-primary'">{{ c.type }}</span></td>
+              <td class="mono cell-sub" style="font-size:12px">{{ c.type === 'webhook' ? c.config.url : `${c.config.host}:${c.config.port} → ${c.config.to}` }}</td>
+              <td>
+                <div class="switch-row">
+                  <span class="switch sm" :class="{ on: c.enabled }" @click="openEditChannel(c)"><span class="knob"></span></span>
+                  <span class="subtle" style="font-size:12px">{{ c.enabled ? '启用' : '停用' }}</span>
+                </div>
+              </td>
+              <td>
+                <div class="flex gap4">
+                  <button class="btn btn-default btn-sm" :disabled="testingChannel === c.id" @click="testChannel(c)">
+                    {{ testingChannel === c.id ? '发送中…' : '测试' }}
+                  </button>
+                  <span class="icon-btn" title="编辑" @click="openEditChannel(c)"><Icon name="edit" :size="15" /></span>
+                  <span class="icon-btn danger" title="删除" @click="deleteChannel(c)"><Icon name="trash" :size="15" /></span>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!channels.length"><td colspan="5" class="empty-cell">暂无渠道：规则命中时仅站内通知</td></tr>
+          </tbody>
+        </table>
+        <div class="f-help mt8">规则命中后除站内通知外分发到规则所选渠道（未选 = 全部启用渠道，停用/已删除渠道跳过）；webhook 载荷含 type/node/title/body/severity/occurred_at。</div>
       </div>
     </div>
 

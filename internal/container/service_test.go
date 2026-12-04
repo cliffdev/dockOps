@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -29,6 +32,9 @@ type fakeGateway struct {
 	inspectErr error
 	removeSeq  []string
 	statsData  map[string]map[string]any
+	// Batch 并发调用 Action/Remove，记录切片必须串行化，否则测试断言会
+	// 偶发丢记录（go test ./internal/container 整包运行时必现）。
+	mu sync.Mutex
 }
 
 func newFakeGateway() *fakeGateway {
@@ -56,6 +62,14 @@ func newFakeGateway() *fakeGateway {
 func (g *fakeGateway) NodeName(ctx context.Context, nodeID int64) string { return g.nodeNames[nodeID] }
 func (g *fakeGateway) NodeEnv(ctx context.Context, nodeID int64) string  { return g.nodeEnvs[nodeID] }
 
+// 阶段十七 P0-4：文件传输的默认桩（专测见 fileops_test.go 的 fakeFileGateway）。
+func (g *fakeGateway) ContainerDownloadFile(ctx context.Context, nodeID int64, containerID, path string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+func (g *fakeGateway) ContainerUploadFile(ctx context.Context, nodeID int64, containerID, path string, content io.Reader) error {
+	return nil
+}
+
 func (g *fakeGateway) ContainerList(ctx context.Context, nodeID int64) ([]Row, error) {
 	if g.listErr != nil {
 		return nil, g.listErr
@@ -75,6 +89,8 @@ func (g *fakeGateway) ContainerInspect(ctx context.Context, nodeID int64, contai
 }
 
 func (g *fakeGateway) ContainerAction(ctx context.Context, nodeID int64, containerID string, action string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.actions = append(g.actions, struct {
 		nodeID int64
 		id     string
@@ -84,6 +100,8 @@ func (g *fakeGateway) ContainerAction(ctx context.Context, nodeID int64, contain
 }
 
 func (g *fakeGateway) ContainerRemove(ctx context.Context, nodeID int64, containerID string, force bool) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.removeSeq = append(g.removeSeq, containerID)
 	delete(g.containers[nodeID], containerID)
 	return nil

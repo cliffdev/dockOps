@@ -9,6 +9,7 @@ import RingGauge from '@/components/RingGauge.vue'
 import LineChart from '@/components/LineChart.vue'
 import AlertBanner from '@/components/AlertBanner.vue'
 import { containerCounts, imageCacheGB } from '@/utils/dashboard'
+import { hostText } from '@/utils/nodeHost'
 
 const router = useRouter()
 const loading = ref(true)
@@ -262,7 +263,7 @@ onMounted(() => loadAll())
             <div class="node-info">
               <div class="n-name"><Icon name="server" :size="14" /><span class="nm">{{ n.name }}</span><span v-if="n.role" class="tag gray" style="font-size:10.5px">{{ n.role }}</span></div>
               <div class="n-meta">
-                <span class="mono">{{ n.host || n.ip || n.name }}</span>
+                <span class="mono">{{ hostText(n.host) || n.ip || n.name }}</span>
                 <span v-for="(f, i) in nodeSpec(n)" :key="i">{{ f }}</span>
               </div>
             </div>
@@ -278,11 +279,10 @@ onMounted(() => loadAll())
               <span class="status-dot" :class="n.status === 'online' ? 'g' : 'r'"></span>{{ n.status === 'online' ? '在线' : '离线' }}
             </div>
             <div class="flex gap4">
-              <span class="icon-btn" title="进入节点终端" @click.stop="router.push({ name: 'nodes', query: { detail: n.name, term: '1' } })"><Icon name="terminal" :size="15" /></span>
               <span class="icon-btn" title="查看详情" @click.stop="router.push({ name: 'nodes', query: { detail: n.name } })"><Icon name="chev-right" :size="15" /></span>
             </div>
           </div>
-          <div v-if="nodes.length === 0" class="empty-state" style="padding:32px">暂无节点数据</div>
+          <div v-if="nodes.length === 0" class="empty-state" style="padding:32px"><Icon name="server" :size="34" class="e-ic" /><span>暂无节点数据</span></div>
         </div>
         <div v-else class="card-body"><div class="skel" style="height:260px"></div></div>
       </div>
@@ -303,7 +303,7 @@ onMounted(() => loadAll())
                 <td><span class="tag" :class="a.result === 'success' ? 'tag-success' : 'tag-error'"><span class="tdot"></span>{{ a.result === 'success' ? '成功' : '失败' }}</span></td>
                 <td class="subtle mono" style="font-size:11.5px">{{ a.time }}</td>
               </tr>
-              <tr v-if="auditRows.length === 0"><td colspan="5" class="empty-state">暂无操作记录</td></tr>
+              <tr v-if="auditRows.length === 0"><td colspan="5" class="empty-state"><Icon name="file" :size="34" class="e-ic" /><span>暂无操作记录</span></td></tr>
             </tbody>
           </table>
         </div>
@@ -332,7 +332,7 @@ onMounted(() => loadAll())
             { name: '内存', color: '#13c2c2', values: dashMem },
           ]" :height="236" unit="%" />
         </div>
-        <div v-else class="empty-state" style="padding:32px">暂无监控数据（节点 Agent 上线后实时显示）</div>
+        <div v-else class="empty-state" style="padding:32px"><Icon name="activity" :size="34" class="e-ic" /><span>暂无监控数据（节点 Agent 上线后实时显示）</span></div>
       </div>
     </div>
 

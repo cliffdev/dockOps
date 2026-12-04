@@ -139,6 +139,9 @@ function clearScreen() {
 
 <style scoped>
 .log-viewer {
+  /* 空态提示以本容器定位；缺了这句 .log-empty-tip 的 inset:0 会相对
+     .overlay 铺满整个视口，清屏后拦截关闭按钮与遮罩点击（P0）。 */
+  position: relative;
   background: var(--term-bg, #0d1117);
   border-radius: 8px;
   border: 1px solid #1f2733;
@@ -186,6 +189,7 @@ function clearScreen() {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
   color: #54667a; font-size: 12px;
+  pointer-events: none; /* 仅作提示，不得拦截下方滚动与按钮 */
 }
 
 /* foot */

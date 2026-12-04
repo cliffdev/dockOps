@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -106,10 +108,11 @@ const defaultTokenCapacity = 10000
 
 // RefreshStore tracks refresh token IDs that are still valid (rotation: revoke old on use).
 type RefreshStore struct {
-	mu       sync.RWMutex
-	valid    map[string]*refreshEntry
-	mgr      *JWTManager
-	capacity int
+	mu        sync.RWMutex
+	valid     map[string]*refreshEntry
+	mgr       *JWTManager
+	capacity  int
+	persister RefreshPersister // 阶段十七 P1-4：可选持久化后端
 }
 
 type refreshEntry struct {
@@ -143,6 +146,7 @@ func (s *RefreshStore) Save(token string, userID int64) {
 	s.valid[claims.ID] = &refreshEntry{userID: userID, expiry: expiry}
 	s.enforceCapacityLocked()
 	s.mu.Unlock()
+	s.persist(claims.ID, userID, expiry)
 }
 
 // Sweep 清理已过期的 refresh 记录。
@@ -153,7 +157,13 @@ func (s *RefreshStore) Sweep(now time.Time) {
 			delete(s.valid, id)
 		}
 	}
+	p := s.persister
 	s.mu.Unlock()
+	if p != nil {
+		if err := p.Sweep(context.Background(), now); err != nil {
+			log.Printf("refresh sweep persist: %v", err)
+		}
+	}
 }
 
 // Len 返回当前登记数量（用于测试与容量观测）。
@@ -184,9 +194,20 @@ func (s *RefreshStore) enforceCapacityLocked() {
 }
 
 func (s *RefreshStore) IsValid(tokenID string) bool {
+	// 阶段十七 P1-4：有持久化后端时以 DB 为准（多实例共享吊销名单）；
+	// DB 故障回退内存，保证登录链路可用（令牌本身仍经 JWT 验签）。
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.valid[tokenID] != nil
+	p := s.persister
+	inMemory := s.valid[tokenID] != nil
+	s.mu.RUnlock()
+	if p != nil {
+		ok, err := p.Valid(context.Background(), tokenID)
+		if err == nil {
+			return ok
+		}
+		log.Printf("refresh validity lookup: %v (fallback to memory)", err)
+	}
+	return inMemory
 }
 
 func (s *RefreshStore) Revoke(token string) {
@@ -197,6 +218,7 @@ func (s *RefreshStore) Revoke(token string) {
 	s.mu.Lock()
 	delete(s.valid, claims.ID)
 	s.mu.Unlock()
+	s.persistRevoke(claims.ID)
 }
 
 // RevokeByUser revokes all refresh tokens belonging to userID.
@@ -208,4 +230,5 @@ func (s *RefreshStore) RevokeByUser(userID int64) {
 		}
 	}
 	s.mu.Unlock()
+	s.persistRevokeByUser(userID)
 }

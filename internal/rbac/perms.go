@@ -6,15 +6,17 @@ import (
 	"sync"
 )
 
-// Permission point registry — 25 points (详细设计 §9.2 + nodes:term for the
-// node-level SSH shell introduced by C7).
+// Permission point registry — 27 points (详细设计 §9.2 + nodes:term for the
+// node-level SSH shell introduced by C7 + containers:files for container file
+// upload/download + notifications:manage for alert rule / channel management,
+// all added in 阶段十七).
 var Perms = []string{
 	"nodes:view", "nodes:edit", "nodes:delete", "nodes:test", "nodes:term",
-	"containers:view", "containers:start", "containers:restart", "containers:delete", "containers:create", "containers:term",
+	"containers:view", "containers:start", "containers:restart", "containers:delete", "containers:create", "containers:term", "containers:files",
 	"images:view", "images:pull", "images:delete", "images:upload",
 	"volumes:view", "volumes:create", "volumes:delete",
 	"networks:view", "networks:create", "networks:delete",
-	"monitor:view", "audit:view", "audit:export", "settings:admin",
+	"monitor:view", "notifications:manage", "audit:view", "audit:export", "settings:admin",
 }
 
 // PermInfo is one permission point with its Chinese display label.
@@ -41,6 +43,7 @@ var PermGroups = []PermGroup{
 	{"containers", "容器管理", []PermInfo{
 		{"containers:view", "查看容器"}, {"containers:start", "启动/停止容器"}, {"containers:restart", "重启容器"},
 		{"containers:create", "创建容器"}, {"containers:delete", "删除容器"}, {"containers:term", "容器终端"},
+		{"containers:files", "容器文件上传/下载"},
 	}},
 	{"images", "镜像管理", []PermInfo{
 		{"images:view", "查看镜像"}, {"images:pull", "拉取镜像"}, {"images:upload", "上传/导入镜像"}, {"images:delete", "删除镜像"},
@@ -52,7 +55,7 @@ var PermGroups = []PermGroup{
 		{"networks:view", "查看网络"}, {"networks:create", "创建网络"}, {"networks:delete", "删除网络"},
 	}},
 	{"monitor", "监控中心", []PermInfo{
-		{"monitor:view", "查看监控"},
+		{"monitor:view", "查看监控"}, {"notifications:manage", "告警规则与通知渠道管理"},
 	}},
 	{"audit", "审计日志", []PermInfo{
 		{"audit:view", "查看审计日志"}, {"audit:export", "导出审计日志"},
@@ -238,11 +241,11 @@ func (m *RolePermMatrix) SeedDefaultMatrix() {
 
 	m.SetRolePerms("运维工程师", []string{
 		"nodes:view", "nodes:edit", "nodes:delete", "nodes:test", "nodes:term",
-		"containers:view", "containers:start", "containers:restart", "containers:delete", "containers:create", "containers:term",
+		"containers:view", "containers:start", "containers:restart", "containers:delete", "containers:create", "containers:term", "containers:files",
 		"images:view", "images:pull", "images:delete", "images:upload",
 		"volumes:view", "volumes:create", "volumes:delete",
 		"networks:view", "networks:create", "networks:delete",
-		"monitor:view", "audit:view", "audit:export",
+		"monitor:view", "notifications:manage", "audit:view", "audit:export",
 	})
 
 	m.SetRolePerms("开发工程师", []string{

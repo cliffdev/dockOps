@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"context"
+	"log"
 	"sync"
 	"time"
 )
@@ -103,27 +105,96 @@ func (s *ConfirmService) Revoke(token string) {
 // SessionStore tracks active sessions for logout.
 type SessionStore struct {
 	mu      sync.RWMutex
-	revoked map[string]bool // revoked access token IDs
+	revoked map[string]time.Time // revoked access token IDs → expiry（阶段十八：带过期时间）
+	// checked 缓存“已查库且未吊销”的 jti → 缓存到期时间。access token 默认
+	// 15 分钟，缓存到过期即可，避免每个 API 请求都走一次吊销表查询。
+	checked map[string]time.Time
 	refresh *RefreshStore
+	// accessRevoker 是 access 吊销名单的可选持久化后端（028）。nil = 纯内存。
+	accessRevoker AccessRevoker
 }
+
+// accessRevocationCacheTTL 是未吊销结果的内存缓存时长（与默认 access TTL
+// 一致；token 过期后本就需要重新登录，缓存随之失效）。
+const accessRevocationCacheTTL = 15 * time.Minute
 
 // NewSessionStore creates a session store.
 func NewSessionStore(refresh *RefreshStore) *SessionStore {
-	return &SessionStore{revoked: make(map[string]bool), refresh: refresh}
+	return &SessionStore{
+		revoked: make(map[string]time.Time),
+		checked: make(map[string]time.Time),
+		refresh: refresh,
+	}
 }
 
-// RevokeAccess marks an access token as revoked.
-func (s *SessionStore) RevokeAccess(tokenID string) {
+// SetAccessRevoker wires the optional access-revocation persistence backend.
+func (s *SessionStore) SetAccessRevoker(p AccessRevoker) {
 	s.mu.Lock()
-	s.revoked[tokenID] = true
+	s.accessRevoker = p
 	s.mu.Unlock()
 }
 
-// IsRevoked checks if an access token has been revoked.
+// SetRefreshPersister wires the optional persistence backend (P1-4).
+func (s *SessionStore) SetRefreshPersister(p RefreshPersister) {
+	s.refresh.SetPersister(p)
+}
+
+// RestoreRefresh reloads unexpired refresh registrations after a restart.
+func (s *SessionStore) RestoreRefresh(ctx context.Context) error {
+	return s.refresh.Restore(ctx)
+}
+
+// RevokeAccess marks an access token as revoked until expiresAt, writing
+// through to the persistence backend when configured.
+func (s *SessionStore) RevokeAccess(tokenID string, expiresAt time.Time) {
+	s.mu.Lock()
+	s.revoked[tokenID] = expiresAt
+	delete(s.checked, tokenID)
+	p := s.accessRevoker
+	s.mu.Unlock()
+	if p != nil {
+		if err := p.Revoke(context.Background(), tokenID, expiresAt); err != nil {
+			log.Printf("access revoke persist %s: %v", tokenID, err)
+		}
+	}
+}
+
+// IsRevoked checks whether an access token has been revoked. Memory is the
+// hot path; on a miss the persistent list is consulted so restarts and other
+// instances share the revocation state. 未吊销结果按 access TTL 缓存，避免
+// 每个 API 请求都访问数据库；DB 错误回退内存。
 func (s *SessionStore) IsRevoked(tokenID string) bool {
+	now := time.Now()
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.revoked[tokenID]
+	if exp, ok := s.revoked[tokenID]; ok && (exp.IsZero() || now.Before(exp)) {
+		s.mu.RUnlock()
+		return true
+	}
+	if exp, ok := s.checked[tokenID]; ok && now.Before(exp) {
+		s.mu.RUnlock()
+		return false
+	}
+	p := s.accessRevoker
+	s.mu.RUnlock()
+	if p == nil {
+		return false
+	}
+	revoked, err := p.Revoked(context.Background(), tokenID)
+	if err != nil {
+		log.Printf("access revocation lookup: %v (fallback to memory)", err)
+		return false
+	}
+	s.mu.Lock()
+	if revoked {
+		// 不知道 DB 中该行的精确过期时间，按 access TTL 保守缓存；过期后
+		// 若 token 仍在有效期内会再次查库（最后 15 分钟最多多查几次）。
+		s.revoked[tokenID] = now.Add(accessRevocationCacheTTL)
+		delete(s.checked, tokenID)
+	} else {
+		s.checked[tokenID] = now.Add(accessRevocationCacheTTL)
+	}
+	s.mu.Unlock()
+	return revoked
 }
 
 // RevokeRefresh revokes a refresh token via the RefreshStore.
@@ -165,13 +236,35 @@ func (s *SessionStore) IsRefreshValid(token string) bool {
 // Logout revokes both access and refresh tokens.
 func (s *SessionStore) Logout(accessToken, refreshToken string, mgr *JWTManager) {
 	if claims, err := mgr.Verify(accessToken); err == nil {
-		s.RevokeAccess(claims.ID)
+		expiry := time.Now().Add(15 * time.Minute)
+		if claims.ExpiresAt != nil {
+			expiry = claims.ExpiresAt.Time
+		}
+		s.RevokeAccess(claims.ID, expiry)
 	}
 	s.RevokeRefresh(refreshToken)
 }
 
-// Sweep 清理底层 refresh 表中的过期记录（M5 后台清理入口）。
+// Sweep 清理过期记录：内存 access 吊销表、refresh 表、持久化 access 名单。
 func (s *SessionStore) Sweep(now time.Time) {
+	s.mu.Lock()
+	for id, exp := range s.revoked {
+		if !exp.IsZero() && now.After(exp) {
+			delete(s.revoked, id)
+		}
+	}
+	for id, exp := range s.checked {
+		if now.After(exp) {
+			delete(s.checked, id)
+		}
+	}
+	p := s.accessRevoker
+	s.mu.Unlock()
+	if p != nil {
+		if err := p.Sweep(context.Background(), now); err != nil {
+			log.Printf("access revoke sweep persist: %v", err)
+		}
+	}
 	if s.refresh != nil {
 		s.refresh.Sweep(now)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -31,7 +32,12 @@ type Service struct {
 	buffers    map[int64]*RingBuffer     // nodeID → ring buffer
 	containers map[int64][]ContainerStat // nodeID → latest container stats (TOP N cache)
 	counters   map[int64]counterSample   // nodeID → previous cumulative counters (M22)
-	maxPoints  int
+	maxPoints int
+	sink      SampleSink   // 阶段十七 P0-1：可选持久化出口；nil = 纯内存
+	history   HistoryStore // 阶段十七 P0-1：超缓冲窗口的查询走 PG
+	// 阶段十八：容器级样本的持久化出口与历史查询（nil = 仅实时快照）。
+	containerSink    ContainerSink
+	containerHistory ContainerHistoryStore
 }
 
 // counterSample 保存上一帧的累计计数，用于换算每秒速率。
@@ -108,6 +114,28 @@ func (s *Service) IngestAgent(ctx context.Context, nodeID int64, snap *agent.Met
 		NetRX:     netRX,
 		NetTX:     netTX,
 	})
+	// 阶段十七 P0-1：同一样本交给持久化 sink（若已接线）。持有 s.mu 的
+	// 情况下调用 sinkPoint 会造成锁重入——sinkPoint 只读 s.sink，需要锁；
+	// 因此先解锁再投递：用 goroutine 投递，避免阻塞采集循环。
+	if sink := s.sink; sink != nil {
+		pt := Point{
+			Timestamp: snap.Timestamp,
+			CPU:       snap.CPU,
+			MemUsed:   snap.MemUsed,
+			MemTotal:  snap.MemTotal,
+			DiskUsed:  snap.DiskUsed,
+			DiskTotal: snap.DiskTotal,
+			DiskRead:  diskRead,
+			DiskWrite: diskWrite,
+			NetRX:     netRX,
+			NetTX:     netTX,
+		}
+		go func() {
+			if err := sink.Append(context.Background(), nodeID, pt); err != nil {
+				log.Printf("monitor sink append failed (node %d): %v", nodeID, err)
+			}
+		}()
+	}
 	return nil
 }
 
@@ -146,20 +174,72 @@ func (s *Service) ReplaceContainers(nodeID int64, stats []ContainerStat) {
 	}
 	s.mu.Lock()
 	s.containers[nodeID] = stats
+	sink := s.containerSink
 	s.mu.Unlock()
+
+	// 阶段十八：整表替换的同时把本轮样本交给持久化 sink。sink 只入内存
+	// 缓冲（非阻塞），失败记日志，绝不影响采集循环与实时快照。
+	if sink != nil {
+		for _, stat := range stats {
+			if err := sink.AppendContainer(context.Background(), stat); err != nil {
+				log.Printf("container metric sink append failed (node %d, container %s): %v",
+					nodeID, stat.Container, err)
+			}
+		}
+	}
+}
+
+// Latest returns the newest sample for a node. ok=false means the node has
+// never reported (or the buffer was reset), so callers must not treat the
+// zero Point as a real 0% sample.
+func (s *Service) Latest(nodeID int64) (Point, bool) {
+	s.mu.RLock()
+	rb, ok := s.buffers[nodeID]
+	s.mu.RUnlock()
+	if !ok {
+		return Point{}, false
+	}
+	p := rb.Latest()
+	if p.Timestamp == 0 {
+		return Point{}, false
+	}
+	return p, true
 }
 
 // GetMetrics returns interpolated metric series for a node over a time range.
 // rangeStr: "1h", "6h", "24h", "7d". Returns CPU, memory, disk IO, network series.
 func (s *Service) GetMetrics(ctx context.Context, nodeID int64, rangeStr string) (*MetricsResult, error) {
+	d := parseRange(rangeStr)
+
 	s.mu.RLock()
 	rb, ok := s.buffers[nodeID]
+	history := s.history
+	window := time.Duration(s.maxPoints) * 15 * time.Second
 	s.mu.RUnlock()
+
+	// 阶段十七 P0-1：超出内存窗口的范围优先读 PG 历史。v1 只有 4h 环形缓冲，
+	// 24h/7d 选择器实际只能拿到最后 4h 的数据（假窗口）；有历史库后按桶聚合
+	// 返回全范围数据。查询失败或无历史样本时回退内存，不伪造历史。
+	if d > window && history != nil {
+		to := time.Now()
+		from := to.Add(-d)
+		if pts, err := history.QueryBucketed(ctx, nodeID, from, to, historyBucket(d)); err == nil && len(pts) > 0 {
+			return &MetricsResult{
+				NodeID:  nodeID,
+				HasData: true,
+				CPU:     extractCPU(pts),
+				Memory:  extractMemory(pts),
+				DiskIO:  extractDiskIO(pts),
+				Network: extractNetwork(pts),
+				Labels:  extractLabels(pts),
+			}, nil
+		}
+	}
+
 	if !ok {
 		return &MetricsResult{NodeID: nodeID, HasData: false}, nil
 	}
 
-	d := parseRange(rangeStr)
 	points := rb.Since(d)
 	if len(points) == 0 {
 		return &MetricsResult{NodeID: nodeID, HasData: false}, nil
@@ -185,8 +265,38 @@ const aggregateBucket = int64(15000)
 // dashboard's global load chart. CPU is averaged across nodes (each node's
 // percentage is local); memory and IO rates are summed. nodeIDs must already
 // be filtered by the caller's environment scope.
-func (s *Service) GetMetricsAll(nodeIDs []int64, rangeStr string) *MetricsResult {
+func (s *Service) GetMetricsAll(ctx context.Context, nodeIDs []int64, rangeStr string) *MetricsResult {
 	d := parseRange(rangeStr)
+	s.mu.RLock()
+	history := s.history
+	window := time.Duration(s.maxPoints) * 15 * time.Second
+	s.mu.RUnlock()
+
+	// 阶段十七 P0-1：超窗口范围优先从 PG 历史取各节点序列（已按桶聚合），
+	// 再走同一套跨节点合并。查询失败或全空回退内存。
+	var all []Point
+	if d > window && history != nil {
+		to := time.Now()
+		from := to.Add(-d)
+		for _, id := range nodeIDs {
+			if pts, err := history.QueryBucketed(ctx, id, from, to, historyBucket(d)); err == nil {
+				all = append(all, pts...)
+			}
+		}
+	}
+	if len(all) == 0 {
+		s.mu.RLock()
+		for _, id := range nodeIDs {
+			if rb, ok := s.buffers[id]; ok {
+				all = append(all, rb.Since(d)...)
+			}
+		}
+		s.mu.RUnlock()
+	}
+	if len(all) == 0 {
+		return &MetricsResult{HasData: false}
+	}
+
 	type bucket struct {
 		n                                 int
 		cpu                               float64
@@ -194,34 +304,23 @@ func (s *Service) GetMetricsAll(nodeIDs []int64, rangeStr string) *MetricsResult
 		diskRead, diskWrite, netRX, netTX uint64
 	}
 	buckets := make(map[int64]*bucket)
-	s.mu.RLock()
-	for _, id := range nodeIDs {
-		rb, ok := s.buffers[id]
-		if !ok {
-			continue
+	for _, p := range all {
+		key := p.Timestamp - p.Timestamp%aggregateBucket
+		b := buckets[key]
+		if b == nil {
+			b = &bucket{}
+			buckets[key] = b
 		}
-		for _, p := range rb.Since(d) {
-			key := p.Timestamp - p.Timestamp%aggregateBucket
-			b := buckets[key]
-			if b == nil {
-				b = &bucket{}
-				buckets[key] = b
-			}
-			b.n++
-			b.cpu += p.CPU
-			b.memUsed += p.MemUsed
-			b.memTotal += p.MemTotal
-			b.diskRead += p.DiskRead
-			b.diskWrite += p.DiskWrite
-			b.netRX += p.NetRX
-			b.netTX += p.NetTX
-		}
+		b.n++
+		b.cpu += p.CPU
+		b.memUsed += p.MemUsed
+		b.memTotal += p.MemTotal
+		b.diskRead += p.DiskRead
+		b.diskWrite += p.DiskWrite
+		b.netRX += p.NetRX
+		b.netTX += p.NetTX
 	}
-	s.mu.RUnlock()
 
-	if len(buckets) == 0 {
-		return &MetricsResult{HasData: false}
-	}
 	keys := make([]int64, 0, len(buckets))
 	for k := range buckets {
 		keys = append(keys, k)
@@ -242,7 +341,7 @@ func (s *Service) GetMetricsAll(nodeIDs []int64, rangeStr string) *MetricsResult
 		res.Memory = append(res.Memory, MemPoint{Used: b.memUsed, Total: b.memTotal})
 		res.DiskIO = append(res.DiskIO, DiskIOPoint{Read: b.diskRead, Write: b.diskWrite})
 		res.Network = append(res.Network, NetPoint{RX: b.netRX, TX: b.netTX})
-		res.Labels = append(res.Labels, time.UnixMilli(k).Format("15:04"))
+		res.Labels = append(res.Labels, FormatClock(k))
 	}
 	return res
 }
@@ -403,12 +502,7 @@ func extractNetwork(points []Point) []NetPoint {
 	return out
 }
 
-// extractLabels formats HH:MM timestamps for chart x-axis.
+// extractLabels formats HH:MM timestamps for chart x-axis（显示时区见 labels.go）。
 func extractLabels(points []Point) []string {
-	out := make([]string, len(points))
-	for i, p := range points {
-		t := time.UnixMilli(p.Timestamp)
-		out[i] = t.Format("15:04")
-	}
-	return out
+	return ExtractLabels(points)
 }

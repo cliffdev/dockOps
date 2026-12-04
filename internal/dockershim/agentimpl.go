@@ -330,6 +330,38 @@ func (c *AgentNodeClient) ContainerLogs(ctx context.Context, nodeID int64, id st
 	return res, nil
 }
 
+// ─── 容器文件传输（阶段十七 P0-4）───
+
+// ContainerDownloadFile streams a path from the container filesystem as a tar
+// archive (Docker /containers/{id}/archive GET). The archive stream passes
+// through the agentmux tunnel unchanged — the Agent is a byte bridge to the
+// node's docker.sock, so no agent-side change is required.
+func (c *AgentNodeClient) ContainerDownloadFile(ctx context.Context, nodeID int64, id, path string) (io.ReadCloser, error) {
+	dc, err := c.dockerClient(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	res, err := dc.CopyFromContainer(ctx, id, client.CopyFromContainerOptions{SourcePath: path})
+	if err != nil {
+		return nil, err
+	}
+	return res.Content, nil
+}
+
+// ContainerUploadFile writes a tar stream into the container filesystem
+// (Docker /containers/{id}/archive PUT). path is the destination directory.
+func (c *AgentNodeClient) ContainerUploadFile(ctx context.Context, nodeID int64, id, path string, content io.Reader) error {
+	dc, err := c.dockerClient(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	_, err = dc.CopyToContainer(ctx, id, client.CopyToContainerOptions{
+		DestinationPath: path,
+		Content:         content,
+	})
+	return err
+}
+
 type sdkPortBinding struct {
 	HostPort string `json:"HostPort"`
 }

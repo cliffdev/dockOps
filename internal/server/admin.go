@@ -193,19 +193,17 @@ func evaluateOfflineRules(ctx context.Context, repo nodeStatusStore, svc *notify
 		} else {
 			offlineHours = time.Since(n.CreatedAt).Hours()
 		}
-		for _, rule := range notify.BuiltinRules {
+		for _, rule := range svc.ActiveRules(ctx) {
 			if rule.Type != "node_offline" {
 				continue
 			}
 			if n.Status == "online" {
+				// 恢复：清空去重、静默与持续命中状态，下次离线可立即告警。
 				svc.ClearFired(rule.Type, n.Name)
+				svc.ResetRule(rule.Name, n.Name)
 				continue
 			}
-			notif := notify.EvaluateRule(rule, n.Name, offlineHours, 0)
-			if notif != nil {
-				notif.NodeID = &n.ID
-				_ = svc.Fire(ctx, notif)
-			}
+			svc.EvaluateAndFire(ctx, rule, &n.ID, n.Name, notify.RuleInput{OfflineHours: offlineHours})
 		}
 	}
 }

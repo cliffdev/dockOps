@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"testing"
 
@@ -281,3 +282,37 @@ func TestResetPassword(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// 自助修改密码：必须校验当前密码、新密码策略，并让旧密码立即失效。
+func TestChangePassword(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := NewService(repo)
+	id, err := svc.Create(context.Background(), "u", "u@x.local", "OldPass1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.ChangePassword(context.Background(), id, "WrongPass1", "NewPass1x"); !errors.Is(err, ErrOldPasswordMismatch) {
+		t.Errorf("wrong old password = %v, want ErrOldPasswordMismatch", err)
+	}
+	if err := svc.ChangePassword(context.Background(), id, "OldPass1", "weak"); !errors.Is(err, ErrPasswordWeak) {
+		t.Errorf("weak new password = %v, want ErrPasswordWeak", err)
+	}
+	if err := svc.ChangePassword(context.Background(), id, "OldPass1", "OldPass1"); !errors.Is(err, ErrPasswordUnchanged) {
+		t.Errorf("same password = %v, want ErrPasswordUnchanged", err)
+	}
+	if err := svc.ChangePassword(context.Background(), 999, "OldPass1", "NewPass1x"); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("missing user = %v, want ErrUserNotFound", err)
+	}
+
+	if err := svc.ChangePassword(context.Background(), id, "OldPass1", "NewPass1x"); err != nil {
+		t.Fatalf("ChangePassword() error: %v", err)
+	}
+	_, hash, _ := repo.GetByID(context.Background(), id)
+	if bcrypt.CompareHashAndPassword(hash, []byte("NewPass1x")) != nil {
+		t.Error("stored hash must match the new password")
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte("OldPass1")) == nil {
+		t.Error("old password must stop working after a change")
+	}
+}

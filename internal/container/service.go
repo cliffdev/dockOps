@@ -35,6 +35,9 @@ type DockerGateway interface {
 	ContainerPorts(ctx context.Context, nodeID int64) ([]NodePorts, error)
 	ContainerCreate(ctx context.Context, nodeID int64, payload map[string]any) (string, error)
 	VolumeEnsure(ctx context.Context, nodeID int64, name string) error
+	// 阶段十七 P0-4：容器文件传输（Docker /containers/{id}/archive）。
+	ContainerDownloadFile(ctx context.Context, nodeID int64, containerID, path string) (io.ReadCloser, error)
+	ContainerUploadFile(ctx context.Context, nodeID int64, containerID, path string, content io.Reader) error
 }
 
 // Row is a platform container summary (API-facing).

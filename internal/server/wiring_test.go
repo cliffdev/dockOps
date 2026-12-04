@@ -109,9 +109,9 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 
 // C6 (WS side): the ws auth func must reject refresh tokens used as access.
 func TestWSAuthRequiresAccessToken(t *testing.T) {
-	jwtMgr, _, _ := buildAuthServices(newFakeRepo(t), make([]byte, 32),
+	jwtMgr, sessions, _ := buildAuthServices(newFakeRepo(t), make([]byte, 32),
 		15*time.Minute, 7*24*time.Hour, nil)
-	authFn := wsAuthFunc(jwtMgr)
+	authFn := wsAuthFunc(jwtMgr, sessions)
 
 	access, err := jwtMgr.IssueAccessToken(42, "运维甲", "运维工程师")
 	if err != nil {
@@ -128,6 +128,26 @@ func TestWSAuthRequiresAccessToken(t *testing.T) {
 	}
 	if _, _, err := authFn(refresh); !errors.Is(err, auth.ErrAccessTokenRequired) {
 		t.Fatalf("refresh token at /ws: err = %v, want ErrAccessTokenRequired (C6)", err)
+	}
+}
+
+// 阶段十八：登出后的 access token 不能经 /ws 重新建立会话。
+func TestWSAuthRejectsRevokedAccessToken(t *testing.T) {
+	jwtMgr, sessions, _ := buildAuthServices(newFakeRepo(t), make([]byte, 32),
+		15*time.Minute, 7*24*time.Hour, nil)
+	authFn := wsAuthFunc(jwtMgr, sessions)
+
+	access, err := jwtMgr.IssueAccessToken(42, "运维甲", "运维工程师")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := jwtMgr.Verify(access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions.RevokeAccess(claims.ID, claims.ExpiresAt.Time)
+	if _, _, err := authFn(access); err == nil {
+		t.Fatal("revoked access token should be rejected by ws auth")
 	}
 }
 

@@ -173,6 +173,46 @@ func userResetPasswordHandler(svc *user.Service, confirm *auth.ConfirmService) h
 	}
 }
 
+// changePasswordHandler lets the authenticated user rotate their own
+// password. It is scoped to the JWT's user id — no request field can target
+// another account, so no permission point is needed (same pattern as the
+// self-service 2FA endpoints). The audit middleware masks both password
+// fields via their "_password" suffix.
+func changePasswordHandler(svc *user.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := r.Context().Value(auth.UserContextKey).(*auth.Claims)
+		if !ok || claims == nil {
+			writeErr(w, 401, 4001, "authentication required")
+			return
+		}
+		var body struct {
+			OldPassword string `json:"old_password"`
+			NewPassword string `json:"new_password"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		if body.OldPassword == "" || body.NewPassword == "" {
+			writeErr(w, 400, 4000, "当前密码与新密码均为必填")
+			return
+		}
+		if err := svc.ChangePassword(r.Context(), claims.UserID, body.OldPassword, body.NewPassword); err != nil {
+			// 当前密码错误/新旧相同是输入问题，返回 422 而不是 401：
+			// 前端 401 会走刷新令牌/登出流程，会把改密失败误当成会话失效。
+			switch {
+			case errors.Is(err, user.ErrOldPasswordMismatch):
+				writeErr(w, 422, 4227, "当前密码不正确")
+			case errors.Is(err, user.ErrPasswordUnchanged):
+				writeErr(w, 422, 4227, "新密码不能与当前密码相同")
+			default:
+				writeDomainErr(w, err)
+			}
+			return
+		}
+		writeJSON(w, 200, map[string]string{"status": "ok"})
+	}
+}
+
 // ─── roles (P1 §3.9) ─────────────────────────────────────────
 
 func roleListHandler(svc *role.Service) http.HandlerFunc {

@@ -6,20 +6,25 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"strings"
 	"time"
 )
 
 // Node represents a managed Docker host. Connectivity is agent-only: the
 // agent dials out to the platform and carries all Docker control traffic.
-// Host is the agent-reported source address (display only, never dialled).
+// Host is the agent-reported host NIC address list (", "-joined; display
+// only, never dialled).
 type Node struct {
-	ID        int64      `json:"id"`
-	Name      string     `json:"name"`
-	Host      string     `json:"host,omitempty"`
-	Env       string     `json:"env"`
-	RoleTag   string     `json:"role_tag"`
-	Status    string     `json:"status"`
-	Note      string     `json:"note"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Host    string `json:"host,omitempty"`
+	Env     string `json:"env"`
+	RoleTag string `json:"role_tag"`
+	Status  string `json:"status"`
+	Note    string `json:"note"`
+	// 阶段十七 P1-2：字符串标签数组（筛选/批量）。迁移 023。
+	Labels    []string   `json:"labels"`
 	CreatedAt time.Time  `json:"created_at"`
 	LastHBAt  *time.Time `json:"last_heartbeat_at,omitempty"`
 
@@ -258,6 +263,42 @@ func (s *Service) ReportSourceAddress(ctx context.Context, id int64, addr string
 		// display metadata only; a failure must not break the tunnel
 		return
 	}
+}
+
+// maxHostIPs caps the stored address list: ops_nodes.host is VARCHAR(255),
+// and 12 IPv4 addresses plus separators stay well within that bound.
+const maxHostIPs = 12
+
+// ReportHostIPs stores the host NIC addresses reported by the agent (display
+// metadata only). Multiple NICs are joined with ", " so the node list can
+// render one IP per line. Invalid/duplicate entries are dropped; an entirely
+// invalid report leaves the previous value untouched. An error is returned
+// only for a failed write so callers can log it; ingestion must not depend
+// on it.
+func (s *Service) ReportHostIPs(ctx context.Context, id int64, ips []string) error {
+	clean := make([]string, 0, len(ips))
+	seen := make(map[string]bool, len(ips))
+	for _, raw := range ips {
+		ip := strings.TrimSpace(raw)
+		if ip == "" || seen[ip] {
+			continue
+		}
+		// 只保留 IPv4：Agent 上报的也是 IPv4；IPv6 地址长且一列放不下，
+		// 混排会让「主机 IP」列无法阅读。
+		parsed := net.ParseIP(ip)
+		if parsed == nil || parsed.To4() == nil {
+			continue
+		}
+		seen[ip] = true
+		clean = append(clean, ip)
+		if len(clean) >= maxHostIPs {
+			break
+		}
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	return s.repo.SaveHost(ctx, id, strings.Join(clean, ", "))
 }
 
 // Remove deletes a node (with confirm token check by caller).

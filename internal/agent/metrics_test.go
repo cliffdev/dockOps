@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -149,7 +150,7 @@ func TestSnapshotMarshalRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatalf("Unmarshal() error: %v", err)
 	}
-	if back != snap {
+	if !reflect.DeepEqual(back, snap) {
 		t.Errorf("round-trip mismatch:\n got %+v\nwant %+v", back, snap)
 	}
 }

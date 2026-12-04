@@ -327,6 +327,7 @@ onBeforeUnmount(() => { pullSession?.close() })
             </tr>
             <tr v-if="!rows.length"><td colspan="8">
               <div class="empty">
+                <Icon name="layers" :size="34" class="e-ic" />
                 <div class="e-t">暂无镜像</div>
                 <div class="e-d">该节点还没有镜像缓存，可以拉取一个试试</div>
                 <button v-if="auth.can('images:pull')" class="btn btn-primary" style="margin-top:6px" @click="openPull()"><Icon name="download" :size="14" /> 拉取镜像</button>

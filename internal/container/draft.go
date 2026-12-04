@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -44,6 +45,10 @@ type DraftPayload struct {
 	Restart  string   `json:"restart,omitempty"` // no|always|on-failure
 	Mounts   []Mount  `json:"mounts,omitempty"`
 	Network  Network  `json:"network,omitempty"`
+	// 阶段十七 P0-3：资源限额（可选）。CPULimit 单位为核（如 1.5），
+	// MemLimit 单位为 MiB；0/负值表示不限额。
+	CPULimit float64 `json:"cpu_limit,omitempty"`
+	MemLimit int     `json:"mem_limit_mb,omitempty"`
 }
 
 // Port is a host:container port mapping (step 2).
@@ -158,6 +163,16 @@ func AssembleDockerPayload(p *DraftPayload) map[string]any {
 	}
 	if len(p.Command) > 0 {
 		body["Cmd"] = p.Command
+	}
+	// 阶段十七 P0-3：资源限额只在填写了合法值时输出（零/负/NaN 不输出，
+	// 否则 Docker 会以零值限额拒绝创建）。NanoCpus 单位 1e-9 核，
+	// Memory 单位字节；HostConfig 是共享 map，需断言后写入。
+	hc := body["HostConfig"].(map[string]any)
+	if p.CPULimit > 0 && !math.IsNaN(p.CPULimit) && !math.IsInf(p.CPULimit, 0) {
+		hc["NanoCpus"] = int64(p.CPULimit * 1e9)
+	}
+	if p.MemLimit > 0 {
+		hc["Memory"] = int64(p.MemLimit) * 1024 * 1024
 	}
 	if p.Network.Mode != "" && len(p.Network.Aliases) > 0 {
 		body["NetworkingConfig"] = map[string]any{

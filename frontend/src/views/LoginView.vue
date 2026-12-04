@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import Icon from '@/components/Icon.vue'
 import { APP_VERSION } from '@/version'
 
 const version = APP_VERSION
@@ -54,7 +55,7 @@ async function handle2FA() {
   <div class="login-page">
     <div class="login-card card">
       <div class="logo">
-        <div class="logo-mark">D</div>
+        <div class="logo-mark"><Icon name="lock" :size="20" /></div>
         <h1>Dock<b>Ops</b></h1>
         <span class="ver">v{{ version }}</span>
       </div>

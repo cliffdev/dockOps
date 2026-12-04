@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,8 +53,22 @@ func TestNodeSourceAddressPersist(t *testing.T) {
 	}
 
 	nodes, err := repo.List(ctx, "", "10.0.0.9")
-	if err != nil || len(nodes) != 1 {
-		t.Fatalf("keyword search by source address: %d nodes, err=%v", len(nodes), err)
+	if err != nil {
+		t.Fatalf("keyword search by source address: err=%v", err)
+	}
+	// 共享开发库里可能有其它历史的节点也匹配该地址，断言「命中集合包含
+	// 本测试节点且每行都真正匹配关键字」，而非全库唯一性（脆弱）。
+	found := false
+	for _, x := range nodes {
+		if x.ID == n.ID {
+			found = true
+		}
+		if !strings.Contains(x.Host, "10.0.0.9") && !strings.Contains(x.Name, "10.0.0.9") {
+			t.Errorf("keyword search returned unrelated node %q (host=%q)", x.Name, x.Host)
+		}
+	}
+	if !found {
+		t.Error("keyword search by source address did not return the created node")
 	}
 }
 

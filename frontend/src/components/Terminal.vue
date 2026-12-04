@@ -2,6 +2,8 @@
 import { onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+// xterm 的 CSS 从未导入，字符格渲染无样式（光标/行高错乱），终端看似不可用。
+import '@xterm/xterm/css/xterm.css'
 import { openTerminalSession, type ControlFrame } from '@/api/ws'
 
 const props = defineProps<{
@@ -76,6 +78,12 @@ onMounted(async () => {
       }
     },
     () => term.value?.writeln('\r\n\x1b[33m[连接已断开]\x1b[0m'),
+    // 服务端 err 帧（容器未运行 / 权限不足 / 环境隔离）上抛给弹窗展示。
+    (msg) => {
+      emit('error', msg)
+      ws?.close()
+      ws = null
+    },
   )
 
   term.value.onData((data) => ws?.sendBinary(data))

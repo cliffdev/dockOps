@@ -9,6 +9,9 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LineChart from '@/components/LineChart.vue'
 import type { MetricsResult } from '@/api/types'
 import { emptyNodeForm, nodeToForm, type NodeForm } from '@/utils/nodeForm'
+import { envLabel, envTagClass } from '@/utils/nodeEnv'
+import { fmtNum } from '@/utils/chartFmt'
+import { hostIPs } from '@/utils/nodeHost'
 import { useAuthStore } from '@/stores/auth'
 
 // M15: 写操作按服务端权限点隐藏（服务端仍是唯一安全边界）。
@@ -18,6 +21,7 @@ interface Node {
   id: number; name: string; host?: string
   env: string; role_tag: string; status: string
   note?: string
+  labels?: string[]
   created_at?: string; last_heartbeat_at?: string
   // 引擎规格快照（连接测试 / 后台补采写入）
   docker?: string; os?: string; cores?: number
@@ -29,6 +33,7 @@ const kw = ref('')
 const ipFilter = ref('')
 const statusFilter = ref('')
 const envFilter = ref('')
+const labelFilter = ref('')
 const page = ref(1)
 const perPage = 10
 const loading = ref(true)
@@ -71,6 +76,7 @@ const filteredNodes = computed(() => {
   if (ipFilter.value) list = list.filter((n) => (n.host || '').includes(ipFilter.value.trim()))
   if (statusFilter.value) list = list.filter((n) => n.status === statusFilter.value)
   if (envFilter.value) list = list.filter((n) => n.env === envFilter.value)
+  if (labelFilter.value) list = list.filter((n) => (n.labels || []).includes(labelFilter.value))
   return list
 })
 const paged = computed(() =>
@@ -80,7 +86,7 @@ async function load() {
   loading.value = true
   try {
     const res = await api.get('/api/v1/nodes', {
-      params: { kw: kw.value, env: envFilter.value, status: statusFilter.value },
+      params: { kw: kw.value, env: envFilter.value, status: statusFilter.value, label: labelFilter.value },
     })
     nodes.value = res.data as Node[]
   } catch (e: any) {
@@ -110,9 +116,12 @@ async function save() {
   if (!/^[a-zA-Z][a-zA-Z0-9-]*$/.test(form.value.name)) {
     pushToast('error', '节点名称须以字母开头，仅含字母/数字/连字符'); return
   }
+  const labels = form.value.labels.split(',').map(l => l.trim()).filter(Boolean)
+  if (labels.length > 10) { pushToast('error', '标签最多 10 个'); return }
+  if (labels.some(l => l.length > 32)) { pushToast('error', '单个标签最多 32 个字符'); return }
   const body = {
     name: form.value.name,
-    env: form.value.env, role_tag: form.value.role_tag, note: form.value.note,
+    env: form.value.env, role_tag: form.value.role_tag, note: form.value.note, labels,
   }
   try {
     if (editing.value) {
@@ -137,7 +146,12 @@ function onboardCommand(token: string, nodeId: number) {
   const base = window.location.origin
   return [
     'docker run -d --name dockops-agent --restart=unless-stopped \\',
+    // host 网络：Agent 才能看到宿主机全部网卡（多 IP 上报）与真实网络流量；
+    // Agent 不监听端口，仅做出站连接，不引入入站暴露面。
+    '  --network host \\',
     '  -v /var/run/docker.sock:/var/run/docker.sock:ro \\',
+    // agent 日志本地时间与平台一致（时间戳上报为 Unix ms，本身时区无关）
+    '  -e TZ=Asia/Shanghai \\',
     `  -e DOCKOPS_PLATFORM_URL=${base} \\`,
     `  -e DOCKOPS_NODE_ID=${nodeId} \\`,
     `  -e DOCKOPS_TOKEN=${token} \\`,
@@ -291,6 +305,19 @@ async function loadDetailPanels(id: number) {
 const cpuSeries = computed(() => detailMetrics.value?.cpu ?? [])
 const memSeries = computed(() =>
   (detailMetrics.value?.mem ?? []).map((m) => (m.total > 0 ? (m.used / m.total) * 100 : 0)))
+// Agent 上报的磁盘/网络是每秒字节数，图表统一按 MB/s 展示（同监控中心）。
+const diskReadSeries = computed(() => (detailMetrics.value?.disk_io ?? []).map((d) => d.read / 1024 / 1024))
+const diskWriteSeries = computed(() => (detailMetrics.value?.disk_io ?? []).map((d) => d.write / 1024 / 1024))
+const netRXSeries = computed(() => (detailMetrics.value?.net ?? []).map((n) => n.rx / 1024 / 1024))
+const netTXSeries = computed(() => (detailMetrics.value?.net ?? []).map((n) => n.tx / 1024 / 1024))
+const diskNow = computed(() => {
+  const last = detailMetrics.value?.disk_io?.at(-1)
+  return last ? (last.read + last.write) / 1024 / 1024 : 0
+})
+const netNow = computed(() => {
+  const last = detailMetrics.value?.net?.at(-1)
+  return last ? (last.rx + last.tx) / 1024 / 1024 : 0
+})
 
 const form = ref<NodeForm>(emptyNodeForm())
 
@@ -319,8 +346,8 @@ function memGB(n: Node) {
         <input v-model="kw" class="input" style="width:160px" placeholder="输入节点名称" @keyup.enter="page = 1; load()" @change="page = 1" />
       </div>
       <div class="filter-item">
-        <span class="fl">来源地址</span>
-        <input v-model="ipFilter" class="input" style="width:150px" placeholder="Agent 上报的来源地址" @keyup.enter="page = 1; load()" @change="page = 1; load()" />
+        <span class="fl">主机 IP</span>
+        <input v-model="ipFilter" class="input" style="width:150px" placeholder="Agent 上报的主机 IP" @keyup.enter="page = 1; load()" @change="page = 1; load()" />
       </div>
       <div class="filter-item">
         <span class="fl">状态</span>
@@ -329,6 +356,10 @@ function memGB(n: Node) {
           <option value="online">在线</option>
           <option value="offline">离线</option>
         </select>
+      </div>
+      <div class="filter-item">
+        <span class="fl">标签</span>
+        <input v-model="labelFilter" class="input" style="width:130px" placeholder="如 web" @keyup.enter="page = 1; load()" @change="page = 1; load()" />
       </div>
       <div class="filter-item">
         <span class="fl">环境</span>
@@ -340,7 +371,7 @@ function memGB(n: Node) {
         </select>
       </div>
       <button class="btn btn-primary" @click="page = 1; load()">查询</button>
-      <button class="btn btn-default" @click="kw=''; ipFilter=''; statusFilter=''; envFilter=''; page=1; load()">重置</button>
+      <button class="btn btn-default" @click="kw=''; ipFilter=''; statusFilter=''; envFilter=''; labelFilter=''; page=1; load()">重置</button>
       <div class="filter-spacer"></div>
       <div class="dd">
         <button class="btn btn-default" :class="{ 'dd-on': batchMenu }" @click="toggleBatchMenu">
@@ -382,8 +413,16 @@ function memGB(n: Node) {
               <td>
                 <div class="cell-main">{{ n.name }}</div>
                 <div class="cell-sub">{{ n.role_tag || '未设置角色' }}</div>
+                <div v-if="n.labels && n.labels.length" class="flex" style="gap:4px;margin-top:4px;flex-wrap:wrap">
+                  <span v-for="l in n.labels" :key="l" class="tag tag-gray" style="font-size:11px;padding:0 6px">{{ l }}</span>
+                </div>
               </td>
-              <td class="mono">{{ n.host || '—' }}</td>
+              <td class="mono">
+                <template v-if="hostIPs(n.host).length">
+                  <div v-for="ip in hostIPs(n.host)" :key="ip">{{ ip }}</div>
+                </template>
+                <span v-else>—</span>
+              </td>
               <td>
                 <span v-if="n.docker" class="tag tag-info" style="font-size:11px">v{{ n.docker }}</span>
                 <span v-else class="subtle" title="尚未采集：节点连接测试成功或后台补采后自动填充">—</span>
@@ -391,7 +430,7 @@ function memGB(n: Node) {
               <td class="subtle">{{ n.os || '—' }}</td>
               <td style="font-variant-numeric:tabular-nums">{{ n.cores ? n.cores + ' 核' : '—' }}</td>
               <td style="font-variant-numeric:tabular-nums">{{ memGB(n) ? memGB(n) + ' GB' : '—' }}</td>
-              <td><span class="tag" :class="{ 'tag-info': n.env==='prod', 'tag-warn': n.env==='staging', 'tag-success': n.env==='dev' }">{{ n.env }}</span></td>
+              <td><span class="tag" :class="envTagClass(n.env)">{{ envLabel(n.env) }}</span></td>
               <td>
                 <span v-if="testing === n.id" class="subtle">测试中…</span>
                 <template v-else-if="testResult[n.id]">
@@ -414,7 +453,7 @@ function memGB(n: Node) {
                 <button v-if="auth.can('nodes:delete')" class="op dg" @click="showDelete = n.id">删除</button>
               </td>
             </tr>
-            <tr v-if="!filteredNodes.length"><td colspan="11" class="empty"><div class="e-t">暂无符合条件的节点</div><div class="e-d">尝试调整筛选条件，或点击右上角「新增节点」接入主机</div><button v-if="auth.can('nodes:edit')" class="btn btn-primary" style="margin-top:6px" @click="openCreate"><Icon name="plus" :size="14" /> 新增节点</button></td></tr>
+            <tr v-if="!filteredNodes.length"><td colspan="11" class="empty"><Icon name="server" :size="34" class="e-ic" /><div class="e-t">暂无符合条件的节点</div><div class="e-d">尝试调整筛选条件，或点击右上角「新增节点」接入主机</div><button v-if="auth.can('nodes:edit')" class="btn btn-primary" style="margin-top:6px" @click="openCreate"><Icon name="plus" :size="14" /> 新增节点</button></td></tr>
           </tbody>
         </table>
       </div>
@@ -444,6 +483,7 @@ function memGB(n: Node) {
             <select v-model="form.env" class="input"><option value="prod">生产</option><option value="staging">预发</option><option value="dev">开发</option></select>
           </div>
           <div class="form-item"><label>角色标签</label><input v-model="form.role_tag" class="input" /></div>
+          <div class="form-item"><label>节点标签（逗号分隔，用于筛选/批量）</label><input v-model="form.labels" class="input" placeholder="web, mysql, ap-south" /></div>
           <div class="form-item"><label>备注</label><input v-model="form.note" class="input" /></div>
         </div>
         <div class="dlg-foot">
@@ -503,14 +543,14 @@ function memGB(n: Node) {
       @cancel="showRotate = null"
     />
 
-    <!-- node detail: 3 tabs -->
-    <div v-if="detailNode" class="overlay" @click.self="detailNode=null">
-      <div class="dialog card" style="width:860px;max-width:94vw">
+    <!-- node detail: 3 tabs（右侧固定宽度抽屉，宽度不随 tab 内容变化） -->
+    <div v-if="detailNode" class="overlay drawer-mask" @click.self="detailNode=null">
+      <div class="drawer card">
         <div class="dlg-head">
           <h3>节点详情 · {{ detailNode.name }}</h3>
           <button class="close" @click="detailNode=null">&times;</button>
         </div>
-        <div class="dlg-body">
+        <div class="dlg-body drawer-body">
           <div class="seg detail-seg">
             <span class="si" :class="{ on: detailTab==='base' }" @click="detailTab='base'">基础信息</span>
             <span class="si" :class="{ on: detailTab==='monitor' }" @click="detailTab='monitor'">资源监控</span>
@@ -518,10 +558,16 @@ function memGB(n: Node) {
           </div>
 
           <div v-if="detailTab==='base'" class="dlist full">
-            <div class="dl-item"><span class="dk">来源地址</span><span class="dv mono">{{ detailNode.host || 'Agent 未上报（首次连接后自动记录）' }}</span></div>
+            <div class="dl-item"><span class="dk">主机 IP</span><span class="dv mono">
+              <template v-if="hostIPs(detailNode.host).length">
+                <div v-for="ip in hostIPs(detailNode.host)" :key="ip">{{ ip }}</div>
+              </template>
+              <template v-else>Agent 未上报（首次连接后自动记录）</template>
+            </span></div>
             <div class="dl-item"><span class="dk">接入方式</span><span class="dv">Agent 容器（出站连接，无需 SSH）</span></div>
-            <div class="dl-item"><span class="dk">环境</span><span class="dv">{{ detailNode.env }}</span></div>
+            <div class="dl-item"><span class="dk">环境</span><span class="dv"><span class="tag" :class="envTagClass(detailNode.env)">{{ envLabel(detailNode.env) }}</span></span></div>
             <div class="dl-item"><span class="dk">角色标签</span><span class="dv">{{ detailNode.role_tag || '—' }}</span></div>
+            <div class="dl-item"><span class="dk">节点标签</span><span class="dv">{{ (detailNode.labels || []).join(', ') || '—' }}</span></div>
             <div class="dl-item"><span class="dk">状态</span><span class="dv"><span class="status-dot" :class="detailNode.status==='online'?'g':'r'"></span>{{ detailNode.status === 'online' ? '在线' : '离线' }}</span></div>
             <div class="dl-item"><span class="dk">备注</span><span class="dv">{{ detailNode.note || '—' }}</span></div>
             <div class="dl-item"><span class="dk">最近心跳</span><span class="dv">{{ fmtTime(detailNode.last_heartbeat_at) }}</span></div>
@@ -531,19 +577,43 @@ function memGB(n: Node) {
           <div v-else-if="detailTab==='monitor' && detailNode.status==='online'">
             <div v-if="detailMetrics?.has_data" class="chart-grid">
               <div class="card">
-                <div class="card-head"><div class="ct">CPU 使用率 <span class="badge-run">{{ (detailMetrics.cpu.at(-1) ?? 0).toFixed(1) }}%</span></div></div>
+                <div class="card-head"><div class="ct">CPU 使用率 <span class="badge-run">{{ fmtNum(detailMetrics.cpu.at(-1) ?? 0, '%') }}</span></div></div>
                 <div class="card-body"><LineChart :labels="detailMetrics.labels" :series="[{ name: 'CPU', color: '#1677ff', values: cpuSeries }]" :height="160" unit="%" /></div>
               </div>
               <div class="card">
-                <div class="card-head"><div class="ct">内存使用率 <span class="badge-run">{{ memSeries.length ? (memSeries.at(-1) ?? 0).toFixed(1) : '0.0' }}%</span></div></div>
+                <div class="card-head"><div class="ct">内存使用率 <span class="badge-run">{{ fmtNum(memSeries.at(-1) ?? 0, '%') }}</span></div></div>
                 <div class="card-body"><LineChart :labels="detailMetrics.labels" :series="[{ name: '内存', color: '#13c2c2', values: memSeries }]" :height="160" unit="%" /></div>
               </div>
-              <div class="card"><div class="card-head"><div class="ct">磁盘 IO（1h）</div></div><div class="card-body chart-empty">由 Agent 通道采集，数据同监控中心</div></div>
-              <div class="card"><div class="card-head"><div class="ct">网络流量（1h）</div></div><div class="card-body chart-empty">由 Agent 通道采集，数据同监控中心</div></div>
+              <div class="card">
+                <div class="card-head"><div class="ct">磁盘 IO（1h） <span class="badge-run">{{ fmtNum(diskNow, ' MB/s') }}</span> <span class="sub">读写双线</span></div></div>
+                <div class="card-body">
+                  <div class="chart-legend" style="justify-content:flex-end;margin-bottom:6px">
+                    <span class="lg" style="color:#1677ff"><i></i>读</span>
+                    <span class="lg" style="color:#fa8c16"><i></i>写</span>
+                  </div>
+                  <LineChart :labels="detailMetrics.labels" :series="[
+                    { name: '读', color: '#1677ff', values: diskReadSeries },
+                    { name: '写', color: '#fa8c16', values: diskWriteSeries, dash: true },
+                  ]" :height="160" unit=" MB/s" />
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><div class="ct">网络流量（1h） <span class="badge-run">{{ fmtNum(netNow, ' MB/s') }}</span> <span class="sub">收发双线</span></div></div>
+                <div class="card-body">
+                  <div class="chart-legend" style="justify-content:flex-end;margin-bottom:6px">
+                    <span class="lg" style="color:#722ed1"><i></i>接收</span>
+                    <span class="lg" style="color:#13c2c2"><i></i>发送</span>
+                  </div>
+                  <LineChart :labels="detailMetrics.labels" :series="[
+                    { name: '接收', color: '#722ed1', values: netRXSeries },
+                    { name: '发送', color: '#13c2c2', values: netTXSeries, dash: true },
+                  ]" :height="160" unit=" MB/s" />
+                </div>
+              </div>
             </div>
-            <div v-else class="empty"><div class="e-t">暂无监控数据</div><div class="e-d">节点 Agent 上线后开始采集（15s 周期）</div></div>
+            <div v-else class="empty"><Icon name="activity" :size="34" class="e-ic" /><div class="e-t">暂无监控数据</div><div class="e-d">节点 Agent 上线后开始采集（15s 周期）</div></div>
           </div>
-          <div v-else-if="detailTab==='monitor'" class="empty"><div class="e-t">节点离线</div><div class="e-d">节点恢复在线后展示实时资源曲线</div></div>
+          <div v-else-if="detailTab==='monitor'" class="empty"><Icon name="alert-circle" :size="34" class="e-ic" /><div class="e-t">节点离线</div><div class="e-d">节点恢复在线后展示实时资源曲线</div></div>
 
           <div v-else class="tbl-wrap">
             <table class="tbl">
@@ -556,7 +626,7 @@ function memGB(n: Node) {
                   <td class="mono subtle">{{ c.ports || '—' }}</td>
                   <td class="ops"><router-link class="op pri" :to="{ name: 'containers', query: { node: String(detailNode.id) } }"><Icon name="eye" :size="12" />在容器页打开</router-link></td>
                 </tr>
-                <tr v-if="!detailContainers.length"><td colspan="5" class="empty"><div class="e-t">该节点暂无容器</div></td></tr>
+                <tr v-if="!detailContainers.length"><td colspan="5" class="empty"><Icon name="box" :size="34" class="e-ic" /><div class="e-t">该节点暂无容器</div></td></tr>
               </tbody>
             </table>
           </div>
@@ -595,16 +665,20 @@ function memGB(n: Node) {
 
 .subtle { color: var(--text-3); }
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 1500; }
+/* 详情抽屉：覆盖上面的居中对齐（scoped 与全局同权重，顺序后到） */
+.overlay.drawer-mask { justify-content: flex-end; align-items: stretch; padding: 0; }
 .dialog { width: 480px; max-width: 92vw; }
-.dlg-head { display: flex; justify-content: space-between; padding: 15px 22px; border-bottom: 1px solid var(--border); }
+.dlg-head { display: flex; justify-content: space-between; padding: 15px 22px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .dlg-head h3 { font-size: 15.5px; font-weight: 700; }
 .close { border: none; background: none; font-size: 20px; cursor: pointer; color: var(--text-3); }
 .dlg-body { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; max-height: 70vh; }
+/* 抽屉体：占满剩余高度，滚动区域固定（宽度/高度均不随 tab 切换变化） */
+.drawer .dlg-body.drawer-body { max-height: none; flex: 1; min-height: 0; }
 .form-item { display: flex; flex-direction: column; gap: 6px; }
 .form-item label { font-size: 13px; color: var(--text-2); font-weight: 500; }
 .f-help { font-size: 11.5px; color: var(--text-3); }
 .textarea { height: auto; padding: 8px 11px; min-height: 72px; resize: vertical; line-height: 1.6; }
-.dlg-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 13px 22px; border-top: 1px solid var(--border); }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 13px 22px; border-top: 1px solid var(--border); flex-shrink: 0; }
 .token-pre { background: #0d1117; color: #7ee787; padding: 12px 14px; border-radius: 8px; font-size: 11.5px; font-family: monospace; overflow-x: auto; margin: 0; }
 .pgn { display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
 .pgn .total { font-size: 12px; color: var(--text-3); margin-right: auto; }
@@ -618,10 +692,6 @@ function memGB(n: Node) {
 .dl-item .dk { width: 110px; color: var(--text-3); flex-shrink: 0; font-size: 12.5px; }
 .dl-item .dv { flex: 1; min-width: 0; word-break: break-all; color: var(--text); font-weight: 500; }
 .chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.chart-empty { color: var(--text-3); font-size: 12px; padding: 24px 0; text-align: center; }
 .cell-main { font-size: 13px; font-weight: 500; }
 .cell-sub { font-size: 11px; color: var(--text-3); margin-top: 2px; }
-.term-overlay { align-items: center; }
-.term-dialog { width: 860px; max-width: 94vw; height: 480px; display: flex; flex-direction: column; }
-.term-dialog .dlg-body { padding: 0; flex: 1; overflow: hidden; }
 </style>

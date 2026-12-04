@@ -6,6 +6,7 @@ import type { MetricsResult, TopContainer } from '@/api/types'
 import Icon from '@/components/Icon.vue'
 import LineChart from '@/components/LineChart.vue'
 import { openMetricsSession, type MetricsFrame } from '@/api/ws'
+import { fmtNum } from '@/utils/chartFmt'
 
 const router = useRouter()
 
@@ -50,7 +51,7 @@ const charts = computed<ChartCard[]>(() => [
     now: cpuNow.value,
   },
   {
-    title: '内存使用率', sub: '当前 ' + memNow.value.toFixed(1) + '%', unit: '%',
+    title: '内存使用率', sub: '当前 ' + fmtNum(memNow.value) + '%', unit: '%',
     series: [{ name: '内存', color: '#13c2c2', values: memSeries.value }],
     now: memNow.value,
   },
@@ -85,7 +86,7 @@ function memMB(c: TopContainer): number { return c.mem_usage / 1024 / 1024 }
 function memPct(c: TopContainer): number {
   return c.mem_limit > 0 ? (c.mem_usage / c.mem_limit) * 100 : 0
 }
-function netMB(bytes: number): string { return (bytes / 1024 / 1024).toFixed(1) }
+function netMB(bytes: number): string { return fmtNum(bytes / 1024 / 1024) }
 function gotoContainer(c: TopContainer) {
   router.push({ name: 'containers', query: { kw: c.name } })
 }
@@ -230,7 +231,7 @@ onBeforeUnmount(() => { stopAutoRefresh() })
     <!-- 4 charts -->
     <div v-if="!loading" class="monitor-grid">
       <div v-for="c in charts" :key="c.title" class="card">
-        <div class="card-head"><div class="ct">{{ c.title }} <span v-if="c.now != null" class="badge-run">{{ c.now.toFixed(1) }}{{ c.unit }}</span> <span class="sub">{{ c.sub }}</span></div></div>
+        <div class="card-head"><div class="ct">{{ c.title }} <span v-if="c.now != null" class="badge-run">{{ fmtNum(c.now, c.unit) }}</span> <span class="sub">{{ c.sub }}</span></div></div>
         <div class="card-body">
           <div class="chart-legend" style="justify-content:flex-end;margin-bottom:6px">
             <span v-for="s in c.series" :key="s.name" class="lg" :style="{ color: s.color }"><i></i>{{ s.name }}</span>
@@ -269,7 +270,7 @@ onBeforeUnmount(() => { stopAutoRefresh() })
                   <span class="cv">{{ c.cpu.toFixed(1) }}%</span>
                 </div>
               </td>
-              <td style="font-variant-numeric:tabular-nums">{{ memMB(c).toFixed(1) }} MB</td>
+              <td style="font-variant-numeric:tabular-nums">{{ fmtNum(memMB(c)) }} MB</td>
               <td>
                 <div class="cbar">
                   <span class="track"><span class="fill" :class="{ hot: memPct(c) > 60, crit: memPct(c) > 80 }" :style="{ width: Math.min(100, memPct(c)) + '%' }"></span></span>
@@ -279,7 +280,7 @@ onBeforeUnmount(() => { stopAutoRefresh() })
               <td class="mono" style="font-size:12px">{{ netMB(c.net_rx) }} / {{ netMB(c.net_tx) }} MB</td>
               <td class="ops"><button class="op pri" @click="gotoContainer(c)"><Icon name="eye" :size="12" />详情</button></td>
             </tr>
-            <tr v-if="!sortedTop.length"><td colspan="8"><div class="empty"><div class="e-t">无运行中容器</div><div class="e-d">选定节点暂无运行容器，或 Agent 指标尚未上报</div></div></td></tr>
+            <tr v-if="!sortedTop.length"><td colspan="8"><div class="empty"><Icon name="box" :size="34" class="e-ic" /><div class="e-t">无运行中容器</div><div class="e-d">选定节点暂无运行容器，或 Agent 指标尚未上报</div></div></td></tr>
           </tbody>
         </table>
       </div>

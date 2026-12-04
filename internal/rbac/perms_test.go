@@ -5,9 +5,11 @@ import (
 )
 
 func TestPermsCount(t *testing.T) {
-	// 25 points: 详细设计 9.2's 24 + nodes:term (node-level SSH shell, C7).
-	if len(Perms) != 25 {
-		t.Errorf("len(Perms) = %d, want 25", len(Perms))
+	// 27 points: 详细设计 9.2's 24 + nodes:term (node-level SSH shell, C7)
+	// + containers:files (容器文件上传/下载, 阶段十七)
+	// + notifications:manage (告警规则与通知渠道管理, 阶段十七).
+	if len(Perms) != 27 {
+		t.Errorf("len(Perms) = %d, want 27", len(Perms))
 	}
 }
 
@@ -15,14 +17,14 @@ func TestSeedDefaultMatrix(t *testing.T) {
 	m := NewRolePermMatrix()
 	m.SeedDefaultMatrix()
 
-	// 系统管理员 has all 25
-	if len(m.GetPerms("系统管理员")) != 25 {
-		t.Errorf("系统-admin should have 25 perms, got %d", len(m.GetPerms("系统管理员")))
+	// 系统管理员 has all 27
+	if len(m.GetPerms("系统管理员")) != 27 {
+		t.Errorf("系统-admin should have 27 perms, got %d", len(m.GetPerms("系统管理员")))
 	}
 
-	// 运维工程师 has 24 (25 minus settings:admin)
-	if len(m.GetPerms("运维工程师")) != 24 {
-		t.Errorf("运维 should have 24 perms, got %d", len(m.GetPerms("运维工程师")))
+	// 运维工程师 has 26 (27 minus settings:admin)
+	if len(m.GetPerms("运维工程师")) != 26 {
+		t.Errorf("运维 should have 26 perms, got %d", len(m.GetPerms("运维工程师")))
 	}
 
 	// 开发工程师 has 8

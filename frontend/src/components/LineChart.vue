@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { fmtNum, fmtAxis } from '@/utils/chartFmt'
 
 interface Series { name: string; color: string; values: number[]; dash?: boolean; width?: number }
 const props = withDefaults(defineProps<{
@@ -58,7 +59,8 @@ function render() {
   const n = props.series[0]?.values.length || 0
   if (!n) { el.innerHTML = ''; return }
   const maxY = props.maxY ?? (Math.max(...props.series.flatMap(s => s.values)) * 1.25 || 1)
-  const gx = (i: number) => pad.l + i / (n - 1) * iw
+  // 单点曲线（如容器刚运行只落了一个桶）居中绘制，避免 n-1=0 产生 NaN 坐标。
+  const gx = (i: number) => n <= 1 ? pad.l + iw / 2 : pad.l + i / (n - 1) * iw
   const gy = (v: number) => pad.t + ih - (v / maxY) * ih
 
   // grid + y labels
@@ -68,7 +70,8 @@ function render() {
     const yy = pad.t + ih - ih * i / 4
     g += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="var(--chart-grid)" stroke-width="1"/>`
     const val = maxY * i / 4
-    yl += `<text x="${pad.l - 8}" y="${yy}" text-anchor="end" dominant-baseline="middle" font-size="10" fill="var(--chart-axis)">${esc(props.yFmt ? props.yFmt(val) : Math.round(val))}</text>`
+    // 刻度自适应精度：小值曲线（<1 MB/s）不再全部塌缩成 0/1。
+    yl += `<text x="${pad.l - 8}" y="${yy}" text-anchor="end" dominant-baseline="middle" font-size="10" fill="var(--chart-axis)">${esc(props.yFmt ? props.yFmt(val) : fmtAxis(val))}</text>`
   }
   gridLines = g
   yLabels = yl
@@ -118,7 +121,7 @@ function render() {
     vline.setAttribute('x1', String(gx(idx)))
     vline.setAttribute('x2', String(gx(idx)))
     vline.setAttribute('opacity', '.55')
-    const rows = props.series.map(s => `<div class="ct-row"><i style="background:${esc(s.color)}"></i><span>${esc(s.name)}</span><b>${(s.values[idx] ?? 0).toFixed(1)}${esc(props.unit)}</b></div>`).join('')
+    const rows = props.series.map(s => `<div class="ct-row"><i style="background:${esc(s.color)}"></i><span>${esc(s.name)}</span><b>${fmtNum(s.values[idx] ?? 0, esc(props.unit))}</b></div>`).join('')
     if (tipEl.value) {
       tipEl.value.innerHTML = `<div class="ct-t">${esc(props.labels[idx] || '')}</div>${rows}`
       tipEl.value.style.display = 'block'

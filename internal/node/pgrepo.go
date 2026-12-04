@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -19,23 +20,46 @@ type PgxNodeRepo struct {
 var _ NodeRepo = (*PgxNodeRepo)(nil)
 
 func (r *PgxNodeRepo) Create(ctx context.Context, n *Node) error {
+	labels := labelsJSON(n.Labels)
 	return r.Pool.QueryRow(ctx,
-		`INSERT INTO ops_nodes (name, env, role_tag, status, note)
-		 VALUES ($1,$2,$3,'offline',$4) RETURNING id`,
-		n.Name, n.Env, n.RoleTag, n.Note,
+		`INSERT INTO ops_nodes (name, env, role_tag, status, note, labels)
+		 VALUES ($1,$2,$3,'offline',$4,$5) RETURNING id`,
+		n.Name, n.Env, n.RoleTag, n.Note, labels,
 	).Scan(&n.ID)
+}
+
+// labelsJSON 序列化标签数组；nil 视为空数组（列 NOT NULL）。
+func labelsJSON(labels []string) []byte {
+	if labels == nil {
+		labels = []string{}
+	}
+	raw, _ := json.Marshal(labels)
+	return raw
+}
+
+// parseLabels 反序列化 labels 列（容错：坏 JSON 视为空数组）。
+func parseLabels(raw []byte) []string {
+	out := []string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out
 }
 
 func (r *PgxNodeRepo) GetByID(ctx context.Context, id int64) (*Node, error) {
 	n := &Node{}
 	var lastHB *time.Time
 	var factsAt *time.Time
+	var labelsRaw []byte
 	err := r.Pool.QueryRow(ctx,
 		`SELECT id, name, COALESCE(host,''), env, COALESCE(role_tag,''), status, COALESCE(note,''), created_at, last_heartbeat_at,
-		        COALESCE(docker_version,''), COALESCE(os_name,''), cpu_cores, mem_total, facts_updated_at
+		        COALESCE(docker_version,''), COALESCE(os_name,''), cpu_cores, mem_total, facts_updated_at, labels
 		 FROM ops_nodes WHERE id=$1`, id,
 	).Scan(&n.ID, &n.Name, &n.Host, &n.Env, &n.RoleTag, &n.Status, &n.Note, &n.CreatedAt, &lastHB,
-		&n.DockerVersion, &n.OSName, &n.CPUCores, &n.MemTotal, &factsAt)
+		&n.DockerVersion, &n.OSName, &n.CPUCores, &n.MemTotal, &factsAt, &labelsRaw)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || err.Error() == "no rows in result set" {
 			return nil, ErrNodeNotFound
@@ -44,6 +68,7 @@ func (r *PgxNodeRepo) GetByID(ctx context.Context, id int64) (*Node, error) {
 	}
 	n.LastHBAt = lastHB
 	n.FactsUpdatedAt = factsAt
+	n.Labels = parseLabels(labelsRaw)
 	return n, nil
 }
 
@@ -59,7 +84,7 @@ func (r *PgxNodeRepo) GetByName(ctx context.Context, name string) (*Node, error)
 func (r *PgxNodeRepo) List(ctx context.Context, env, keyword string) ([]*Node, error) {
 	rows, err := r.Pool.Query(ctx,
 		`SELECT id, name, COALESCE(host,''), env, COALESCE(role_tag,''), status, COALESCE(note,''), created_at, last_heartbeat_at,
-		        COALESCE(docker_version,''), COALESCE(os_name,''), cpu_cores, mem_total, facts_updated_at
+		        COALESCE(docker_version,''), COALESCE(os_name,''), cpu_cores, mem_total, facts_updated_at, labels
 		 FROM ops_nodes WHERE ($1='' OR env=$1) AND ($2='' OR name ILIKE '%'||$2||'%' OR COALESCE(host,'') ILIKE '%'||$2||'%')
 		 ORDER BY created_at DESC`, env, keyword)
 	if err != nil {
@@ -71,12 +96,14 @@ func (r *PgxNodeRepo) List(ctx context.Context, env, keyword string) ([]*Node, e
 		n := &Node{}
 		var lastHB *time.Time
 		var factsAt *time.Time
+		var labelsRaw []byte
 		if err := rows.Scan(&n.ID, &n.Name, &n.Host, &n.Env, &n.RoleTag, &n.Status, &n.Note, &n.CreatedAt, &lastHB,
-			&n.DockerVersion, &n.OSName, &n.CPUCores, &n.MemTotal, &factsAt); err != nil {
+			&n.DockerVersion, &n.OSName, &n.CPUCores, &n.MemTotal, &factsAt, &labelsRaw); err != nil {
 			return nil, err
 		}
 		n.LastHBAt = lastHB
 		n.FactsUpdatedAt = factsAt
+		n.Labels = parseLabels(labelsRaw)
 		out = append(out, n)
 	}
 	return out, rows.Err()
@@ -84,8 +111,8 @@ func (r *PgxNodeRepo) List(ctx context.Context, env, keyword string) ([]*Node, e
 
 func (r *PgxNodeRepo) Update(ctx context.Context, n *Node) error {
 	_, err := r.Pool.Exec(ctx,
-		`UPDATE ops_nodes SET name=$2, env=$3, role_tag=$4, note=$5 WHERE id=$1`,
-		n.ID, n.Name, n.Env, n.RoleTag, n.Note)
+		`UPDATE ops_nodes SET name=$2, env=$3, role_tag=$4, note=$5, labels=$6 WHERE id=$1`,
+		n.ID, n.Name, n.Env, n.RoleTag, n.Note, labelsJSON(n.Labels))
 	if err != nil {
 		return fmt.Errorf("update node: %w", err)
 	}
@@ -97,9 +124,12 @@ func (r *PgxNodeRepo) Delete(ctx context.Context, id int64) error {
 	return err
 }
 
-// SaveHost stores the agent-reported source address (display only).
+// SaveHost stores the agent-reported host address list (display only). The
+// conditional WHERE keeps the 15s metric report from writing an unchanged
+// value on every tick.
 func (r *PgxNodeRepo) SaveHost(ctx context.Context, id int64, host string) error {
-	_, err := r.Pool.Exec(ctx, `UPDATE ops_nodes SET host=$2 WHERE id=$1`, id, host)
+	_, err := r.Pool.Exec(ctx,
+		`UPDATE ops_nodes SET host=$2 WHERE id=$1 AND COALESCE(host,'') <> $2`, id, host)
 	return err
 }
 

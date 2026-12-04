@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -9,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,6 +23,7 @@ import (
 	"github.com/cliffdev/dockops/internal/audit"
 	"github.com/cliffdev/dockops/internal/auth"
 	"github.com/cliffdev/dockops/internal/container"
+	"github.com/cliffdev/dockops/internal/crypto"
 	"github.com/cliffdev/dockops/internal/dockershim"
 	"github.com/cliffdev/dockops/internal/image"
 	"github.com/cliffdev/dockops/internal/monitor"
@@ -74,6 +78,9 @@ type Deps struct {
 	// NodeHeartbeat records an agent liveness signal (H1: status online +
 	// last_heartbeat_at). nil in tests that do not exercise ingestion.
 	NodeHeartbeat func(ctx context.Context, nodeID int64) error
+	// NodeHostReport stores the host NIC addresses reported by the agent
+	// (display metadata for the node list's 主机 IP column). nil is a no-op.
+	NodeHostReport func(ctx context.Context, nodeID int64, ips []string) error
 	// NodeName resolves a node's display name for alert attribution (M12).
 	NodeName func(ctx context.Context, nodeID int64) (string, error)
 	// AgentTunnels holds live agent tunnel sessions (nil disables /agent/ws).
@@ -87,6 +94,26 @@ type Deps struct {
 	// TrustedProxies is a comma-separated CIDR list of trusted reverse proxies;
 	// X-Forwarded-For is only honored from these peers (T1.3).
 	TrustedProxies string
+	// 阶段十七 P0-2：告警规则/通知渠道管理（nil → 501，不 panic）。
+	AlertRules     AlertRuleStore
+	NotifyChannels NotifyChannelStore
+	NotifySender   notify.ChannelSender
+	// Cipher seals notify-channel secrets before storage (nil → 501 when a
+	// secret is supplied).
+	Cipher *crypto.Cipher
+	// 阶段十七 P1-3：容器配置模板（nil → 501）。
+	Templates container.TemplateStore
+}
+
+// sealSecretFn adapts crypto.Cipher to the channel handlers' seal function.
+// A nil cipher is a wiring error surfaced at request time, not a panic.
+func sealSecretFn(c *crypto.Cipher) sealFn {
+	return func(plain string) ([]byte, error) {
+		if c == nil {
+			return nil, fmt.Errorf("cipher not configured")
+		}
+		return c.Seal([]byte(plain))
+	}
 }
 
 // NewRouter assembles the chi router with middleware chain.
@@ -103,7 +130,7 @@ func NewRouter(deps Deps) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(authMiddleware(deps.JWT, deps.Session, deps.Matrix))
-	r.Use(rbacMiddleware(deps.Matrix))
+	r.Use(rbacMiddleware(deps.Matrix, deps.AuditMW))
 
 	r.Route("/api/v1/auth", func(r chi.Router) {
 		r.Use(bodyLimit(64 << 10)) // T1.2: login / 2FA / refresh bodies ≤ 64 KiB
@@ -118,6 +145,9 @@ func NewRouter(deps Deps) http.Handler {
 		r.Get("/me", meHandler(deps.Matrix))
 		r.With(deps.AuditMW.Route("登录", auditAction("刷新令牌"))).Post("/refresh", refreshHandler(deps.JWT, deps.Session, deps.Login))
 		r.With(deps.AuditMW.Route("登录", auditAction("登出"))).Post("/logout", logoutHandler(deps.Session, deps.JWT))
+		// 自助修改密码：只改 JWT 所属账号（不接受目标用户字段），因此不挂
+		// 权限点；审计参数中的 old_password/new_password 由 audit/mask.go 脱敏。
+		r.With(deps.AuditMW.Route("用户", auditAction("修改密码"))).Post("/password", changePasswordHandler(deps.UserSvc))
 		// M27: 用一次性 ticket 替换 URL 里的长期 access token。
 		r.Post("/ws-ticket", wsTicketHandler(deps.WSTicket))
 		r.With(deps.AuditMW.Route("系统", auditAction("签发确认令牌"))).Post("/confirm", confirmHandler(deps.Confirm))
@@ -133,7 +163,7 @@ func NewRouter(deps Deps) http.Handler {
 
 	r.Route("/api/v1/nodes", func(r chi.Router) {
 		r.Use(bodyLimit(1 << 20))
-		r.Get("/", nodeListHandler(deps.NodeService))
+		r.Get("/", nodeListHandler(deps.NodeService, deps.MonitorSvc))
 		r.With(deps.AuditMW.Route("节点", auditAction("接入节点"))).Post("/", nodeCreateHandler(deps.NodeService, deps.AgentImage))
 		r.With(deps.AuditMW.Route("节点", auditAction("编辑节点"))).Put("/{id}", nodeUpdateHandler(deps.NodeService))
 		r.With(deps.AuditMW.Route("节点", auditAction("测试节点连接"))).Post("/{id}/test", nodeTestHandler(deps.NodeService))
@@ -148,8 +178,14 @@ func NewRouter(deps Deps) http.Handler {
 		r.With(deps.AuditMW.Route("容器", auditAction("批量操作容器"))).Post("/batch", containerBatchHandler(deps.ContainerSvc, deps.Confirm))
 		r.With(deps.AuditMW.Route("容器", auditAction("创建容器"))).Post("/", containerCreateHandler(deps.ContainerSvc))
 		r.Get("/{nodeId}/detail/{id}/{tab}", containerDetailHandler(deps.ContainerSvc))
+		// 阶段十八：容器级指标历史（026 落库 + 桶聚合），只读。
+		r.Get("/{nodeId}/{id}/metrics", containerMetricsHandler(deps.MonitorSvc, deps.NodeService))
 		r.With(deps.AuditMW.Route("容器", containerActionAudit)).Post("/{nodeId}/{id}/{action}", containerActionHandler(deps.ContainerSvc, deps.Confirm))
 		r.With(deps.AuditMW.Route("容器", auditAction("删除容器"))).Delete("/{nodeId}/{id}", containerRemoveHandler(deps.ContainerSvc, deps.Confirm))
+		// 阶段十七 P0-4：容器文件下载（GET，tar 流）与上传（POST，tar 体）。
+		// 上传体上限 64 MiB，与镜像上传一致；下载在 handler 内流式转发。
+		r.With(bodyLimit(64<<20), deps.AuditMW.Route("容器", auditAction("上传容器文件"))).Post("/{nodeId}/{id}/files", containerFileUploadHandler(deps.ContainerSvc))
+		r.Get("/{nodeId}/{id}/files", containerFileDownloadHandler(deps.ContainerSvc))
 	})
 
 	r.Route("/api/v1/images", func(r chi.Router) {
@@ -177,11 +213,36 @@ func NewRouter(deps Deps) http.Handler {
 		r.With(deps.AuditMW.Route("网络", auditAction("删除网络"))).Delete("/{name}", networkDeleteHandler(deps.NetworkSvc, deps.Confirm))
 	})
 
+	// 阶段十七 P0-2：告警规则与通知渠道（设置页「告警与通知」）。
+	r.Route("/api/v1/alert-rules", func(r chi.Router) {
+		r.Use(bodyLimit(1 << 20))
+		r.Get("/", alertRuleListHandler(deps.AlertRules))
+		r.With(deps.AuditMW.Route("系统", auditAction("新增告警规则"))).Post("/", alertRuleCreateHandler(deps.AlertRules))
+		r.With(deps.AuditMW.Route("系统", auditAction("编辑告警规则"))).Put("/{id}", alertRuleUpdateHandler(deps.AlertRules))
+		r.With(deps.AuditMW.Route("系统", auditAction("删除告警规则"))).Delete("/{id}", alertRuleDeleteHandler(deps.AlertRules, deps.Confirm))
+	})
+	r.Route("/api/v1/notify-channels", func(r chi.Router) {
+		r.Use(bodyLimit(1 << 20))
+		r.Get("/", notifyChannelListHandler(deps.NotifyChannels))
+		r.With(deps.AuditMW.Route("系统", auditAction("新增通知渠道"))).Post("/", notifyChannelCreateHandler(deps.NotifyChannels, sealSecretFn(deps.Cipher)))
+		r.With(deps.AuditMW.Route("系统", auditAction("编辑通知渠道"))).Put("/{id}", notifyChannelUpdateHandler(deps.NotifyChannels, sealSecretFn(deps.Cipher)))
+		r.With(deps.AuditMW.Route("系统", auditAction("删除通知渠道"))).Delete("/{id}", notifyChannelDeleteHandler(deps.NotifyChannels, deps.Confirm))
+		r.With(deps.AuditMW.Route("系统", auditAction("测试通知渠道"))).Post("/{id}/test", notifyChannelTestHandler(deps.NotifyChannels, deps.NotifySender))
+	})
+
 	r.Route("/api/v1/drafts", func(r chi.Router) {
 		r.Use(bodyLimit(1 << 20))
 		r.With(deps.AuditMW.Route("草稿", auditAction("保存草稿"))).Put("/", draftSaveHandler(deps.DraftStore))
 		r.Get("/", draftListHandler(deps.DraftStore))
 		r.With(deps.AuditMW.Route("草稿", auditAction("删除草稿"))).Delete("/{id}", draftDeleteHandler(deps.DraftStore))
+	})
+
+	// 阶段十七 P1-3：容器配置模板（单容器配置复用，不涉及编排）。
+	r.Route("/api/v1/templates", func(r chi.Router) {
+		r.Use(bodyLimit(1 << 20))
+		r.Get("/", templateListHandler(deps.Templates))
+		r.With(deps.AuditMW.Route("容器", auditAction("保存容器模板"))).Post("/", templateSaveHandler(deps.Templates))
+		r.With(deps.AuditMW.Route("容器", auditAction("删除容器模板"))).Delete("/{id}", templateDeleteHandler(deps.Templates, deps.Confirm))
 	})
 
 	// Global search (P1遗留补齐 — todo.md 1.8)
@@ -218,7 +279,7 @@ func NewRouter(deps Deps) http.Handler {
 	// Agent ingestion (P3 §3.1) — token-authenticated, bypasses JWT.
 	// agentTokenAuth compares the Bearer token against the stored per-node
 	// token (P0-7: lookup + constant-time compare, not length check).
-	r.With(bodyLimit(1<<20), agentTokenAuth(deps.AgentTokenLookup)).Post("/api/v1/nodes/{id}/metrics", agentMetricsHandler(deps.MonitorSvc, deps.NotifySvc, deps.WsHub, deps.NodeHeartbeat, deps.NodeName))
+	r.With(bodyLimit(1<<20), agentTokenAuth(deps.AgentTokenLookup)).Post("/api/v1/nodes/{id}/metrics", agentMetricsHandler(deps.MonitorSvc, deps.NotifySvc, deps.WsHub, deps.NodeHeartbeat, deps.NodeName, deps.NodeHostReport))
 	r.With(bodyLimit(1<<20), agentTokenAuth(deps.AgentTokenLookup)).Post("/api/v1/nodes/{id}/capabilities", agentCapabilitiesHandler)
 
 	// Agent control-plane tunnel: the agent keeps one outbound websocket
@@ -375,6 +436,12 @@ func errToStatus(err error) (int, int) {
 		return 422, 4228
 	case errors.Is(err, role.ErrInvalidEnvScope):
 		return 422, 4220
+	case errors.Is(err, container.ErrBadPath):
+		return 422, 4220 // 容器文件路径非法（非绝对路径或含 ..）
+	case errors.Is(err, notify.ErrNameExists):
+		return 409, 4095 // 告警规则/通知渠道名称冲突
+	case errors.Is(err, container.ErrTemplateNotFound):
+		return 404, 4004
 	case errors.Is(err, agentmux.ErrNodeNotConnected):
 		return 503, 5003
 	case strings.Contains(msg, "port conflict"):
@@ -456,7 +523,7 @@ func authMiddleware(jwt *auth.JWTManager, sessions *auth.SessionStore, matrix *r
 
 // ─── RBAC middleware (per-route perm map) ───
 
-func rbacMiddleware(matrix *rbac.RolePermMatrix) func(http.Handler) http.Handler {
+func rbacMiddleware(matrix *rbac.RolePermMatrix, auditMW *audit.AuditMiddleware) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			perm, ok := requestPermission(r)
@@ -473,6 +540,8 @@ func rbacMiddleware(matrix *rbac.RolePermMatrix) func(http.Handler) http.Handler
 				return
 			}
 			if !matrix.Has(claims.Role, perm) {
+				// 阶段十七：越权探测也必须留痕（全量审计承诺）。
+				auditMW.RecordDenial(r, perm, "role lacks permission")
 				writeJSON(w, 403, map[string]interface{}{"code": 4003, "error": "forbidden"})
 				return
 			}
@@ -502,6 +571,11 @@ func routePerm(method, path string) (perm string, m string, p string, ok bool) {
 		{"POST /api/v1/containers/", "containers:create"},
 		{"POST /api/v1/containers/batch", "containers:start"},
 		{"GET /api/v1/containers/export", "containers:view"},
+		// files 必须在 {action} 通配之前：POST /{nodeId}/{id}/files 会被
+		// 顺序匹配截为 action=files（错误映射到 containers:start）。
+		{"GET /api/v1/containers/{nodeId}/{id}/files", "containers:files"},
+		{"POST /api/v1/containers/{nodeId}/{id}/files", "containers:files"},
+		{"GET /api/v1/containers/{nodeId}/{id}/metrics", "containers:view"},
 		{"POST /api/v1/containers/{nodeId}/{id}/{action}", "containers:start"},
 		{"DELETE /api/v1/containers/{nodeId}/{id}", "containers:delete"},
 		{"GET /api/v1/containers/{nodeId}/detail/{id}/{tab}", "containers:view"},
@@ -527,6 +601,18 @@ func routePerm(method, path string) (perm string, m string, p string, ok bool) {
 		{"POST /api/v1/notifications/read", "monitor:view"},
 		{"POST /api/v1/notifications/read-all", "monitor:view"},
 		{"GET /api/v1/notifications/unread-count", "monitor:view"},
+		{"GET /api/v1/alert-rules", "notifications:manage"},
+		{"POST /api/v1/alert-rules", "notifications:manage"},
+		{"PUT /api/v1/alert-rules/{id}", "notifications:manage"},
+		{"DELETE /api/v1/alert-rules/{id}", "notifications:manage"},
+		{"GET /api/v1/notify-channels", "notifications:manage"},
+		{"POST /api/v1/notify-channels", "notifications:manage"},
+		{"PUT /api/v1/notify-channels/{id}", "notifications:manage"},
+		{"DELETE /api/v1/notify-channels/{id}", "notifications:manage"},
+		{"POST /api/v1/notify-channels/{id}/test", "notifications:manage"},
+		{"GET /api/v1/templates", "containers:view"},
+		{"POST /api/v1/templates", "containers:create"},
+		{"DELETE /api/v1/templates/{id}", "containers:create"},
 		{"GET /api/v1/drafts", "containers:view"},
 		{"PUT /api/v1/drafts", "containers:create"},
 		{"DELETE /api/v1/drafts/{id}", "containers:create"},
@@ -549,6 +635,9 @@ func routePerm(method, path string) (perm string, m string, p string, ok bool) {
 		{"PUT /api/v1/registries/{id}", "settings:admin"},
 		{"DELETE /api/v1/registries/{id}", "settings:admin"},
 		{"POST /api/v1/registries/{id}/test", "settings:admin"},
+		// 自助修改密码：登录态即可（空权限点 = 不经过 RBAC 拦截），
+		// handler 只操作 JWT 所属用户，不能越权改他人密码。
+		{"POST /api/v1/auth/password", ""},
 		{"GET /ws", ""},
 	}
 	for _, rt := range routes {
@@ -682,12 +771,44 @@ func statsOverviewHandler(svc *stats.Service) http.HandlerFunc {
 	}
 }
 
-func nodeListHandler(svc *node.Service) http.HandlerFunc {
+// nodeListItem decorates the persisted node record with the latest in-memory
+// metrics sample. cpu/memu/disk 是实时值，不落库（平台不缓存 Docker 真实
+// 状态）；节点列表是概览「节点资源状态」环图的数据来源。
+type nodeListItem struct {
+	*node.Node
+	CPU  float64 `json:"cpu"`
+	Memu float64 `json:"memu"`
+	Disk float64 `json:"disk"`
+}
+
+// pct1 rounds a percentage to one decimal, matching the agent's CPU precision.
+func pct1(part, total uint64) float64 {
+	if total == 0 {
+		return 0
+	}
+	return math.Round(float64(part)/float64(total)*1000) / 10
+}
+
+func nodeListHandler(svc *node.Service, mon *monitor.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		nodes, err := svc.List(r.Context(), r.URL.Query().Get("env"), r.URL.Query().Get("kw"))
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
+		}
+		// 阶段十七 P1-2：按标签筛选（标签数量小，内存过滤即可；@> 索引供
+		// 后续 SQL 侧筛选使用）。
+		if label := strings.TrimSpace(r.URL.Query().Get("label")); label != "" {
+			filtered := nodes[:0]
+			for _, n := range nodes {
+				for _, l := range n.Labels {
+					if l == label {
+						filtered = append(filtered, n)
+						break
+					}
+				}
+			}
+			nodes = filtered
 		}
 		// H17: hide nodes outside the caller's environment scope.
 		if scope := rbac.EnvScope(r.Context()); scope != "" {
@@ -699,7 +820,19 @@ func nodeListHandler(svc *node.Service) http.HandlerFunc {
 			}
 			nodes = filtered
 		}
-		writeItems(w, 200, nodes)
+		items := make([]nodeListItem, 0, len(nodes))
+		for _, n := range nodes {
+			item := nodeListItem{Node: n}
+			if mon != nil {
+				if p, ok := mon.Latest(n.ID); ok {
+					item.CPU = p.CPU
+					item.Memu = pct1(p.MemUsed, p.MemTotal)
+					item.Disk = pct1(p.DiskUsed, p.DiskTotal)
+				}
+			}
+			items = append(items, item)
+		}
+		writeItems(w, 200, items)
 	}
 }
 
@@ -707,10 +840,11 @@ func nodeListHandler(svc *node.Service) http.HandlerFunc {
 // no host/SSH credentials are ever supplied by users; the agent reports its
 // source address on connect.
 type nodeRequest struct {
-	Name    string `json:"name"`
-	Env     string `json:"env"`
-	RoleTag string `json:"role_tag"`
-	Note    string `json:"note"`
+	Name    string   `json:"name"`
+	Env     string   `json:"env"`
+	RoleTag string   `json:"role_tag"`
+	Note    string   `json:"note"`
+	Labels  []string `json:"labels"`
 }
 
 var nameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{1,31}$`)
@@ -721,6 +855,20 @@ func validateNodeRequest(req *nodeRequest) error {
 	}
 	if req.Env != "prod" && req.Env != "staging" && req.Env != "dev" {
 		return fmt.Errorf("环境须为 prod/staging/dev")
+	}
+	if len(req.Labels) > 10 {
+		return fmt.Errorf("标签最多 10 个")
+	}
+	seen := map[string]bool{}
+	for _, l := range req.Labels {
+		l = strings.TrimSpace(l)
+		if l == "" || len(l) > 32 {
+			return fmt.Errorf("标签须为 1-32 个字符")
+		}
+		if seen[l] {
+			return fmt.Errorf("标签 %q 重复", l)
+		}
+		seen[l] = true
 	}
 	return nil
 }
@@ -738,7 +886,7 @@ func nodeCreateHandler(svc *node.Service, agentImage string) http.HandlerFunc {
 		}
 		n := &node.Node{
 			Name: req.Name, Env: req.Env,
-			RoleTag: req.RoleTag, Note: req.Note,
+			RoleTag: req.RoleTag, Note: req.Note, Labels: req.Labels,
 		}
 		token, err := svc.Onboard(r.Context(), n)
 		if err != nil {
@@ -771,7 +919,7 @@ func nodeUpdateHandler(svc *node.Service) http.HandlerFunc {
 		}
 		n := &node.Node{
 			ID: id, Name: req.Name, Env: req.Env,
-			RoleTag: req.RoleTag, Note: req.Note,
+			RoleTag: req.RoleTag, Note: req.Note, Labels: req.Labels,
 		}
 		if err := svc.EditNode(r.Context(), id, n); err != nil {
 			st, code := errToStatus(err)
@@ -993,6 +1141,102 @@ func containerDetailHandler(svc *container.Service) http.HandlerFunc {
 		}
 		writeJSON(w, 200, st)
 	}
+}
+
+// containerFileDownloadHandler streams a path from the container as a tar
+// archive (阶段十七 P0-4). path 是必填 query；非法路径 422/4220，跨环境
+// 503/5031（service 层 assertNodeEnv）。
+func containerFileDownloadHandler(svc *container.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		nodeID, err := strconv.ParseInt(chi.URLParam(r, "nodeId"), 10, 64)
+		if err != nil {
+			writeErr(w, 400, 4000, "invalid node id")
+			return
+		}
+		path := r.URL.Query().Get("path")
+		if path == "" {
+			writeErr(w, 400, 4000, "path query required")
+			return
+		}
+		rc, err := svc.DownloadFile(r.Context(), nodeID, chi.URLParam(r, "id"), path)
+		if err != nil {
+			st, code := errToStatus(err)
+			writeErr(w, st, code, err.Error())
+			return
+		}
+		defer rc.Close()
+		name := strings.TrimPrefix(path, "/")
+		name = strings.ReplaceAll(name, "/", "_")
+		w.Header().Set("Content-Type", "application/x-tar")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.tar\"", name))
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, rc)
+	}
+}
+
+// containerFileUploadHandler writes a file into the container filesystem at
+// ?path= (destination directory). Two body shapes are accepted:
+//   • application/x-tar（或其它非 multipart）：请求体本身即 tar 流（API 客户端）；
+//   • multipart/form-data：字段 file 为单个文件，服务端在内存中封装成 tar
+//     （浏览器前端不需要自己构造 tar）。
+func containerFileUploadHandler(svc *container.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		nodeID, err := strconv.ParseInt(chi.URLParam(r, "nodeId"), 10, 64)
+		if err != nil {
+			writeErr(w, 400, 4000, "invalid node id")
+			return
+		}
+		path := r.URL.Query().Get("path")
+		if path == "" {
+			writeErr(w, 400, 4000, "path query required")
+			return
+		}
+		var content io.Reader = r.Body
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			if err := r.ParseMultipartForm(64 << 20); err != nil {
+				writeErr(w, 400, 4000, "invalid multipart form")
+				return
+			}
+			file, header, err := r.FormFile("file")
+			if err != nil {
+				writeErr(w, 400, 4000, "file field required")
+				return
+			}
+			defer file.Close()
+			tarBuf := &bytes.Buffer{}
+			tw := tar.NewWriter(tarBuf)
+			if err := writeTarFile(tw, header.Filename, file, header.Size); err != nil {
+				writeErr(w, 500, 5000, "package tar failed")
+				return
+			}
+			if err := tw.Close(); err != nil {
+				writeErr(w, 500, 5000, "package tar failed")
+				return
+			}
+			content = bytes.NewReader(tarBuf.Bytes())
+		}
+		if err := svc.UploadFile(r.Context(), nodeID, chi.URLParam(r, "id"), path, content); err != nil {
+			st, code := errToStatus(err)
+			writeErr(w, st, code, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"status": "uploaded"})
+	}
+}
+
+// writeTarFile writes one file entry into a tar stream (uploads from the
+// browser arrive as a single multipart file).
+func writeTarFile(tw *tar.Writer, name string, r io.Reader, size int64) error {
+	name = filepath.Base(name) // 防路径穿越：只允许文件名
+	if name == "." || name == "/" || name == "" {
+		return fmt.Errorf("invalid file name")
+	}
+	hdr := &tar.Header{Name: name, Mode: 0o644, Size: size}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	_, err := io.Copy(tw, r)
+	return err
 }
 
 // ─── drafts handlers ───
@@ -1754,7 +1998,7 @@ func monitorHandler(svc *monitor.Service, nodeSvc *node.Service) http.HandlerFun
 					ids = append(ids, n.ID)
 				}
 			}
-			writeJSON(w, 200, svc.GetMetricsAll(ids, rangeStr))
+			writeJSON(w, 200, svc.GetMetricsAll(r.Context(), ids, rangeStr))
 			return
 		}
 		res, err := svc.GetMetrics(r.Context(), nodeID, rangeStr)
@@ -1890,7 +2134,8 @@ func agentTokenAuth(lookup func(ctx context.Context, nodeID int64) (string, erro
 
 func agentMetricsHandler(svc *monitor.Service, notifySvc *notify.Service, wsHub *ws.Hub,
 	heartbeat func(ctx context.Context, nodeID int64) error,
-	nodeName func(ctx context.Context, nodeID int64) (string, error)) http.HandlerFunc {
+	nodeName func(ctx context.Context, nodeID int64) (string, error),
+	hostReport func(ctx context.Context, nodeID int64, ips []string) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		nodeID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 		if err != nil {
@@ -1918,6 +2163,22 @@ func agentMetricsHandler(svc *monitor.Service, notifySvc *notify.Service, wsHub 
 				log.Printf("agent heartbeat node %d: %v", nodeID, err)
 			}
 		}
+		// 主机网卡地址（节点管理「主机 IP」列）。新 Agent 在快照里用
+		// host_ips 上报全部 IPv4；旧 Agent 没有该字段时退回连接来源 IP，
+		// 至少显示一个地址。展示元数据，失败不影响指标入库。
+		if hostReport != nil {
+			ips := snap.HostIPs
+			if ips == nil {
+				if ip := clientIP(r); ip != "" {
+					ips = []string{ip}
+				}
+			}
+			if len(ips) > 0 {
+				if err := hostReport(r.Context(), nodeID, ips); err != nil {
+					log.Printf("agent host ip report node %d: %v", nodeID, err)
+				}
+			}
+		}
 
 		// evaluate alert rules
 		diskPct := 0.0
@@ -1935,12 +2196,18 @@ func agentMetricsHandler(svc *monitor.Service, notifySvc *notify.Service, wsHub 
 					log.Printf("agent metrics node name %d: %v", nodeID, err)
 				}
 			}
-			for _, rule := range notify.BuiltinRules {
-				n := notify.EvaluateRule(rule, nodeLabel, 0, diskPct)
-				if n != nil {
-					n.NodeID = &nodeID
-					_ = notifySvc.Fire(r.Context(), n)
+			// 阶段十七 P0-2：规则改为从设置页维护（DB），命中后按
+			// duration/silence 语义触发并分发到外部渠道。
+			memPct := 0.0
+			if snap.MemTotal > 0 {
+				memPct = float64(snap.MemUsed) / float64(snap.MemTotal) * 100
+			}
+			in := notify.RuleInput{DiskPct: diskPct, CPUPct: snap.CPU, MemPct: memPct}
+			for _, rule := range notifySvc.ActiveRules(r.Context()) {
+				if rule.Type == "node_offline" {
+					continue // 离线规则由离线扫描循环评估
 				}
+				notifySvc.EvaluateAndFire(r.Context(), rule, &nodeID, nodeLabel, in)
 			}
 		}
 

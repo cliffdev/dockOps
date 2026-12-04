@@ -97,6 +97,38 @@ func (a *AuditMiddleware) Route(objectType string, action func(*http.Request) st
 	return a.wrap(objectType, action)
 }
 
+// RecordDenial writes an audit record for a request rejected before reaching
+// any business handler — currently the RBAC middleware's 403. Authorization
+// probes are exactly what a compliance audit must surface; without this the
+// middleware chain only ever records what got through. Client IP, actor and
+// duration are resolved the same way as Route records.
+func (a *AuditMiddleware) RecordDenial(r *http.Request, perm, reason string) {
+	if a == nil {
+		return
+	}
+	rec := AuditRecord{
+		OccurredAt: time.Now(),
+		ObjectType: "系统",
+		Action:     "越权拒绝 " + perm + "（需要 " + perm + "，已拒绝）",
+		Result:     "error",
+		Params:     json.RawMessage(`{"perm":"` + perm + `","reason":"` + reason + `"}`),
+		ClientIP:   a.resolveClientIP(r),
+	}
+	if uid, ok := r.Context().Value(userIDKey).(int64); ok {
+		rec.UserID = uid
+	}
+	if name, ok := r.Context().Value(actorNameKey).(string); ok {
+		rec.ActorName = name
+	}
+	if a.writer != nil {
+		go func() {
+			if err := a.writer.Write(context.Background(), rec); err != nil {
+				log.Printf("audit write failed: %v (action=%s actor=%s)", err, rec.Action, rec.ActorName)
+			}
+		}()
+	}
+}
+
 // Middleware returns an http middleware that audits the request.
 // objectType and actionTemplate describe the audit entry.
 // actionArgs are substituted into the template (e.g. fmt.Sprintf).
